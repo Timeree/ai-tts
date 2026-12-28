@@ -1,0 +1,9 @@
+{
+  "name": "ai-tts",
+  "version": "0.1.0",
+  "description": "Extract and use audio generation APIs built into mainstream AI apps",
+  "type": "module",
+  "bin": { "aitts": "bin/aitts" },
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test" }
+}
