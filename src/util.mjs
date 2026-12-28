@@ -20,7 +20,7 @@ export function wavFromPcm(pcm, sampleRate = 24000, channels = 1, bits = 16) {
 
 export function parseArgs(argv) {
   const opts = { _: [] }
-  const takes = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'mode', 'prompt', 'key', 'token', 'base-url'])
+  const takes = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'mode', 'prompt', 'key', 'token', 'base-url', 'rate', 'pitch', 'language', 'cookie', 'name'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { opts._.push(...argv.slice(i + 1)); break }
@@ -29,7 +29,7 @@ export function parseArgs(argv) {
       const eq = k.indexOf('=')
       if (eq >= 0) { v = k.slice(eq + 1); k = k.slice(0, eq) }
       if (k === 'help') opts.help = true
-      else if (k === 'json' || k === 'play' || k === 'literal' || k === 'filter-markdown' || k === 'no-filter-markdown' || k === 'verbose') {
+      else if (k === 'json' || k === 'play' || k === 'literal' || k === 'filter-markdown' || k === 'no-filter-markdown' || k === 'verbose' || k === 'preview') {
         opts[k] = k === 'no-filter-markdown' ? { 'filter-markdown': false } : true
         if (k === 'no-filter-markdown') opts['filter-markdown'] = false
       } else if (takes.has(k)) { if (v === undefined) v = argv[++i]; opts[k] = v }
