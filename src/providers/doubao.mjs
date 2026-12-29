@@ -1,39 +1,12 @@
 import { uuid, sleep, wavFromPcm } from '../util.mjs'
+import { VOICES } from './doubao-voices.mjs'
+
+export { VOICES }
 
 export const WS_ENDPOINT = 'wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie'
 export const APP_KEY = 'GOqQpfo1fO7slHv8'
 export const DEFAULT_BASE_URL = 'https://www.doubao.com'
 export const DEFAULT_VOICE = 'zh_female_wenroutaozi_uranus_bigtts'
-
-// Built-in table: all style_ids verified to produce distinct audio on the no-login VoiceGenie endpoint
-// (2026-12-29 sweep of 230+ official Volcengine IDs). With a login cookie, `aitts voices doubao` also queries /alice/user_voice/recommend.
-export const VOICES = [
-  { id: 'zh_female_wenroutaozi_uranus_bigtts', name: '温柔桃子', gender: 'female', desc: '默认音色', languages: ['zh'] },
-  { id: 'zh_female_wenroutaozi_v2_mars_bigtts', name: '温柔桃子 v2', gender: 'female', desc: '旧版桃子', languages: ['zh'] },
-  { id: 'zh_female_taozi_conversation_v4_wvae_bigtts', name: '桃子', gender: 'female', desc: '对话女声', languages: ['zh'] },
-  { id: 'zh_male_ahu_conversation_wvae_bigtts', name: '阿虎', gender: 'male', desc: '对话男声', languages: ['zh'] },
-  { id: 'zh_female_maomao_conversation_wvae_bigtts', name: '文静毛毛', gender: 'female', desc: '温柔女声', languages: ['zh'] },
-  { id: 'zh_female_sophie_conversation_wvae_bigtts', name: '魅力苏菲', gender: 'female', desc: '多语种女声', languages: ['zh'] },
-  { id: 'zh_female_kailangjiejie_moon_bigtts', name: '开朗姐姐', gender: 'female', desc: '开朗女声', languages: ['zh'] },
-  { id: 'zh_female_qingchezizi_moon_bigtts', name: '清澈梓梓', gender: 'female', desc: '清澈女声', languages: ['zh'] },
-  { id: 'zh_female_qinqienvsheng_moon_bigtts', name: '亲切女声', gender: 'female', desc: '亲切女声', languages: ['zh'] },
-  { id: 'zh_female_tianmeixiaoyuan_moon_bigtts', name: '甜美小源', gender: 'female', desc: '甜美女声', languages: ['zh'] },
-  { id: 'zh_female_tianmeiyueyue_moon_bigtts', name: '甜美悦悦', gender: 'female', desc: '甜美女声', languages: ['zh'] },
-  { id: 'zh_female_wenrouxiaoya_moon_bigtts', name: '温柔小雅', gender: 'female', desc: '温柔女声', languages: ['zh'] },
-  { id: 'zh_female_xinlingjitang_moon_bigtts', name: '心灵鸡汤', gender: 'female', desc: '治愈女声', languages: ['zh'] },
-  { id: 'zh_male_dongfanghaoran_moon_bigtts', name: '东方浩然', gender: 'male', desc: '沉稳男声', languages: ['zh'] },
-  { id: 'zh_male_jieshuoxiaoming_moon_bigtts', name: '解说小明', gender: 'male', desc: '解说男声', languages: ['zh'] },
-  { id: 'zh_male_linjiananhai_moon_bigtts', name: '邻家男孩', gender: 'male', desc: '少年男声', languages: ['zh'] },
-  { id: 'zh_male_M100_conversation_wvae_bigtts', name: '悠悠君子', gender: 'male', desc: '多语种男声', languages: ['zh'] },
-  { id: 'zh_male_qingyiyuxuan_mars_bigtts', name: '清逸语轩', gender: 'male', desc: '清朗男声', languages: ['zh'] },
-  { id: 'zh_male_xudong_conversation_wvae_bigtts', name: '旭东', gender: 'male', desc: '对话男声', languages: ['zh'] },
-  { id: 'en_female_dacey_conversation_wvae_bigtts', name: 'Dacey', gender: 'female', desc: '英文女声', languages: ['en'] },
-  { id: 'en_female_emily_mars_bigtts', name: 'Emily', gender: 'female', desc: '英文女声', languages: ['en'] },
-  { id: 'en_female_lauren_moon_bigtts', name: 'Lauren', gender: 'female', desc: '英文女声', languages: ['en'] },
-  { id: 'en_female_sarah_new_conversation_wvae_bigtts', name: 'Sarah', gender: 'female', desc: '英文女声', languages: ['en'] },
-  { id: 'en_male_charlie_conversation_wvae_bigtts', name: 'Charlie', gender: 'male', desc: '英文男声', languages: ['en'] },
-  { id: 'en_male_jason_conversation_wvae_bigtts', name: 'Jason', gender: 'male', desc: '英文男声', languages: ['en'] },
-]
 
 function encVarint(n) {
   n = Number(n)
@@ -242,6 +215,23 @@ function findArray(obj, keys, depth = 0) {
   return null
 }
 
+function genderFromVoice(v, tags = [], id = '') {
+  if (v.gender) return v.gender
+  if (tags.includes('女') || /female/i.test(id) || tags.some(t => /female/i.test(String(t)))) return 'female'
+  if (tags.includes('男') || /male/i.test(id) || tags.some(t => /male/i.test(String(t)))) return 'male'
+  return ''
+}
+
+function mixItem(v) {
+  const styleId = v.styleId ?? v.id ?? ''
+  const known = VOICES.find(x => x.id === styleId)
+  return {
+    voice_id: v.voiceId ?? known?.voiceId ?? '',
+    style_id: styleId,
+    percentage: Math.round(Number(v.percentage) || 0),
+  }
+}
+
 function findDeep(obj, pred, depth = 0) {
   if (!obj || typeof obj !== 'object' || depth > 8) return null
   if (pred(obj)) return obj
@@ -264,13 +254,18 @@ export class DoubaoClient {
 
   _headers() {
     const headers = { 'Content-Type': 'application/json', 'Agw-Js-Conv': 'str, str' }
-    if (this.cookie) headers.Cookie = this.cookie
+    if (this.cookie) {
+      headers.Cookie = this.cookie
+      const m = String(this.cookie).match(/passport_csrf_token=([^;]+)/)
+      if (m) headers['x-tt-passport-csrf-token'] = m[1]
+    }
     return headers
   }
 
-  async _post(path, body = {}) {
-    if (this.verbose) console.error(`→ POST ${this.baseUrl}${path}`)
-    const res = await fetch(this.baseUrl + path, {
+  async _post(path, body = {}, query = null) {
+    const qs = query ? `?${new URLSearchParams(query).toString()}` : ''
+    if (this.verbose) console.error(`→ POST ${this.baseUrl}${path}${qs}`)
+    const res = await fetch(this.baseUrl + path + qs, {
       method: 'POST',
       headers: this._headers(),
       body: JSON.stringify(body),
@@ -356,37 +351,56 @@ export class DoubaoClient {
       : { bytes: wavFromPcm(pcm, 24000, 1, 16), raw: pcm, format: 'wav', sourceFormat: 'pcm', meta: { speaker, speechRate, pitch, language, chunks: chunks.length, taskId } }
   }
 
-  async voices({ language = 'zh', pageSize = 200 } = {}) {
+  async voices({ language = 'all', pageSize = 100 } = {}) {
     if (!this.cookie) return { voices: VOICES.map(v => ({ ...v })), defaultVoiceId: DEFAULT_VOICE, currentVoiceId: null, offline: true }
-    const data = await this._post('/alice/user_voice/recommend', {
-      page_index: 1,
-      page_size: pageSize,
-      recommend_type: 10,
-      language_code: language,
-      tab_key: 'female',
-    })
-    const list = findArray(data, ['ugc_voice_list', 'voice_list', 'voices', 'list']) || []
-    const voices = list.map(v => ({
-      id: v.style_id || v.styleId || v.id || '',
-      voiceId: v.id || '',
-      name: v.name || v.style_name || v.styleName || v.style_id || '',
-      gender: v.gender || '',
-      desc: (v.tag_list || v.tagList || []).map(t => t.tag_value || t.tagValue || t).join('/'),
-      languages: v.language_code ? [v.language_code] : (v.languages || []),
-      preview: v.preview?.preview_audio || v.preview?.preview_audio_url || '',
-      raw: v,
-    })).filter(v => v.id)
+    const query = { aid: '497858', device_platform: 'web', version_code: '20800', pc_version: '3.51.5', region: 'CN', samantha_web: '1' }
+    const langs = !language || language === 'all' ? ['zh', 'en'] : [language]
+    const byId = new Map()
+    for (const lang of langs) {
+      let page = 1
+      while (page <= 50) {
+        const data = await this._post('/alice/user_voice/recommend', {
+          page_index: page,
+          page_size: pageSize,
+          recommend_type: 1,
+          language_code: lang,
+        }, query)
+        const list = findArray(data, ['ugc_voice_list', 'voice_list', 'voices', 'list']) || []
+        for (const v of list) {
+          const id = v.style_id || v.styleId || v.id || ''
+          if (!id) continue
+          const tags = (v.tag_list || v.tagList || []).map(t => t.tag_value || t.tagValue || t)
+          const existing = byId.get(id)
+          if (existing) {
+            const n = v.name || v.style_name || v.styleName
+            if (n && !existing.name.split(' / ').includes(n)) existing.name += ` / ${n}`
+            if (v.language_code && !existing.languages.includes(v.language_code)) existing.languages.push(v.language_code)
+          } else {
+            byId.set(id, {
+              id,
+              voiceId: v.id || '',
+              name: v.name || v.style_name || v.styleName || id,
+              gender: genderFromVoice(v, tags, id),
+              desc: tags.join('/'),
+              languages: v.language_code ? [v.language_code] : (v.languages || [lang]),
+              preview: v.preview?.preview_audio || v.preview?.preview_audio_url || '',
+              raw: v,
+            })
+          }
+        }
+        const more = data && (data.has_more ?? data.hasMore)
+        if (!more) break
+        page++
+      }
+    }
+    const voices = [...byId.values()]
     return { voices: voices.length ? voices : VOICES.map(v => ({ ...v })), defaultVoiceId: DEFAULT_VOICE, currentVoiceId: null, offline: !voices.length }
   }
 
   async createMix({ voices, pitch = 0, speechRate = 1, language = 'zh' } = {}) {
     if (!this.cookie) throw new Error('Doubao voice mixing needs a login cookie. Run: aitts login doubao <cookie>')
     if (!Array.isArray(voices) || !voices.length) throw new Error('Mix requires at least one voice')
-    const voiceList = voices.map(v => ({
-      voice_id: v.voiceId ?? v.id ?? '',
-      style_id: v.styleId ?? v.id ?? '',
-      percentage: Math.round(Number(v.percentage) || 0),
-    }))
+    const voiceList = voices.map(mixItem)
     const sum = voiceList.reduce((a, v) => a + v.percentage, 0)
     if (!sum) {
       const p = Math.floor(100 / voiceList.length)
@@ -413,11 +427,7 @@ export class DoubaoClient {
 
   async previewMix({ voices, pitch = 0, speechRate = 1, language = 'zh' } = {}) {
     if (!this.cookie) throw new Error('Doubao voice mixing needs a login cookie. Run: aitts login doubao <cookie>')
-    const voiceList = voices.map(v => ({
-      voice_id: v.voiceId ?? v.id ?? '',
-      style_id: v.styleId ?? v.id ?? '',
-      percentage: Math.round(Number(v.percentage) || 0),
-    }))
+    const voiceList = voices.map(mixItem)
     return this._post('/alice/audio/conf_preview_create', {
       pitch_f64: Number(pitch) || 0,
       speech_rate_f64: Number(speechRate) || 1,

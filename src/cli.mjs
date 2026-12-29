@@ -10,7 +10,7 @@ import { DoubaoClient, VOICES as DOUBAO_VOICES, DEFAULT_VOICE as DOUBAO_DEFAULT_
 const HELP = `aitts - AI app audio/TTS extraction CLI
 
 Usage:
-  aitts voices [provider]                     List voices
+  aitts voices [provider] [keyword]           List voices (optional keyword filter)
   aitts voice <voice-id> [provider]           Switch/save default voice
   aitts mix <voice[:pct]> ... [options]       Mix Doubao voices (needs login cookie)
   aitts demo <voice> [-o file.mp3]            Download public voice demo
@@ -169,13 +169,18 @@ async function cmdVoices(opts, cfg) {
   } else {
     data = { voices: API_VOICES.map(v => ({ ...v })), defaultVoiceId: 'stella', currentVoiceId: cfg.deepseekApi?.voice || null }
   }
-  if (opts.json) return jsonPrint(data)
+  const kw = String(opts.keyword || '').trim().toLowerCase()
+  const voices = kw
+    ? data.voices.filter(v => [v.id, v.voiceId, v.name, v.gender, v.description, v.desc, Array.isArray(v.languages) ? v.languages.join(' ') : v.languages].filter(Boolean).join(' ').toLowerCase().includes(kw))
+    : data.voices
+  if (opts.json) return jsonPrint({ ...data, voices, keyword: kw || undefined })
   const cur = data.currentVoiceId || cfgProvider(cfg, provider).voice
   if (data.offline) console.log('# offline built-in table (no token configured)')
   console.log('ID\tNAME\tGENDER\tDESC\tLANGS')
-  for (const v of data.voices) {
-    console.log(`${v.id}${v.id === cur ? '*' : ''}\t${v.name}\t${v.gender || ''}\t${v.description || v.desc || ''}\t${Array.isArray(v.languages) ? v.languages.length : v.languages || ''}`)
+  for (const v of voices) {
+    console.log(`${v.id}${v.id === cur ? '*' : ''}\t${v.name}\t${v.gender || ''}\t${v.description || v.desc || ''}\t${Array.isArray(v.languages) ? v.languages.join(',') : v.languages || ''}`)
   }
+  console.log(kw ? `filtered: ${voices.length}/${data.voices.length} (${kw})` : `total: ${voices.length}`)
   if (data.currentVoiceId) console.log(`current: ${data.currentVoiceId}  default: ${data.defaultVoiceId}`)
 }
 
@@ -437,7 +442,9 @@ export async function main() {
   const sub = opts._[1]
   if (cmd === 'providers') return cmdProviders()
   if (cmd === 'voices') {
-    if (sub && ALIASES[sub.toLowerCase()] && !opts.provider) opts.provider = sub
+    const args = opts._.slice(1)
+    if (args[0] && ALIASES[args[0].toLowerCase()] && !opts.provider) opts.provider = args.shift()
+    opts.keyword = args.join(' ')
     return cmdVoices(opts, cfg)
   }
   if (cmd === 'voice') return cmdVoice(opts, cfg)

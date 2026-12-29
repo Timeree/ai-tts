@@ -102,7 +102,7 @@ wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie
 - `tts.speaker` 填音色的 `style_id`（App 的 `SpeakerVoice.style_id`）。
 - `audio_config.format` 支持 `pcm`（返回 24kHz 单声道 s16le 裸 PCM）与 `ogg_opus`（返回 Ogg Opus 容器，24kHz→48kHz）；实测 `pcm` 最方便。
 - `tts.extra.post_process.speech_rate` 控制语速（App 范围 0.7–2.0，1 为原速）；`pitch` 控制音调（App 范围 -3..3，0 为原调）。CLI 映射 `--rate` / `--pitch`。
-- 实测：仅 `zh_female_wenroutaozi_uranus_bigtts`（默认）、`zh_female_taozi_conversation_v4_wvae_bigtts`、`zh_male_ahu_conversation_wvae_bigtts` 等部分 style 生效；未识别 style 会回退默认音色。
+- 传入已验证 `style_id` 即可合成对应音色；未识别的 style 会回退默认音色且不报错（完整表见 1.6）。
 
 ### 1.5 长文本与自动分段
 
@@ -112,39 +112,20 @@ wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie
   - 实测 300 字文本：单次请求 131.71s vs 5 段×60 字 131.67s（时长一致）；720 字自动分 2 段约 12.7s 完成；1920 字自动分 5 段约 86s 完成。
 - 结果元数据（`--json`）包含 `meta.chunks` 与 `meta.taskId`。
 
-### 1.6 免登录可用音色（实测 25 个）
+### 1.6 完整音色目录（372 个实测可用）
 
-对 230+ 个官方 Volcengine 音色 ID 逐个调用 VoiceGenie 验证，以下 25 个会生成独立音色（其余多数回退到默认音色 `zh_female_wenroutaozi_uranus_bigtts`）。`aitts voices doubao` 内置该表；配置 Cookie 后同时请求 `/alice/user_voice/recommend` 获取账号完整列表。
+豆包 Web 端 `/alice/user_voice/recommend` 在带齐公共 query 参数（`aid=497858&device_platform=web&version_code=20800&pc_version=3.51.5&region=CN&samantha_web=1`）时会返回完整音色目录：`recommend_type=1` 分页返回全部（中文 324 个、英文 61 个，按 `style_id` 去重后 373 个）。实测 372 个可正常合成；`BV700_streaming`（阳光女声）服务端返回 `no_content`，已从内置表排除。
 
-| style_id | 名称 | 性别 | 语种 |
-| --- | --- | --- | --- |
-| zh_female_wenroutaozi_uranus_bigtts | 温柔桃子（默认） | 女 | zh |
-| zh_female_wenroutaozi_v2_mars_bigtts | 温柔桃子 v2 | 女 | zh |
-| zh_female_taozi_conversation_v4_wvae_bigtts | 桃子 | 女 | zh |
-| zh_male_ahu_conversation_wvae_bigtts | 阿虎 | 男 | zh |
-| zh_female_maomao_conversation_wvae_bigtts | 文静毛毛 | 女 | zh |
-| zh_female_sophie_conversation_wvae_bigtts | 魅力苏菲 | 女 | zh |
-| zh_female_kailangjiejie_moon_bigtts | 开朗姐姐 | 女 | zh |
-| zh_female_qingchezizi_moon_bigtts | 清澈梓梓 | 女 | zh |
-| zh_female_qinqienvsheng_moon_bigtts | 亲切女声 | 女 | zh |
-| zh_female_tianmeixiaoyuan_moon_bigtts | 甜美小源 | 女 | zh |
-| zh_female_tianmeiyueyue_moon_bigtts | 甜美悦悦 | 女 | zh |
-| zh_female_wenrouxiaoya_moon_bigtts | 温柔小雅 | 女 | zh |
-| zh_female_xinlingjitang_moon_bigtts | 心灵鸡汤 | 女 | zh |
-| zh_male_dongfanghaoran_moon_bigtts | 东方浩然 | 男 | zh |
-| zh_male_jieshuoxiaoming_moon_bigtts | 解说小明 | 男 | zh |
-| zh_male_linjiananhai_moon_bigtts | 邻家男孩 | 男 | zh |
-| zh_male_M100_conversation_wvae_bigtts | 悠悠君子 | 男 | zh |
-| zh_male_qingyiyuxuan_mars_bigtts | 清逸语轩 | 男 | zh |
-| zh_male_xudong_conversation_wvae_bigtts | 旭东 | 男 | zh |
-| en_female_dacey_conversation_wvae_bigtts | Dacey | 女 | en |
-| en_female_emily_mars_bigtts | Emily | 女 | en |
-| en_female_lauren_moon_bigtts | Lauren | 女 | en |
-| en_female_sarah_new_conversation_wvae_bigtts | Sarah | 女 | en |
-| en_male_charlie_conversation_wvae_bigtts | Charlie | 男 | en |
-| en_male_jason_conversation_wvae_bigtts | Jason | 男 | en |
-
-- 少部分其它官方 ID（如 `multi_*_v3_uranus_bigtts`、`zh_female_cancan_*`、`zh_female_shuangkuaisisi_*`）会回退默认音色；传入未验证 ID 时服务端也会回退到默认，不报错。
+- 豆包 App/Web 的 `style_id` **不等于**火山引擎文档里的 `voice_type`；大量官方 ID（如 `zh_female_gaolengyujie_*`）会被服务端回退到默认音色。常见对应关系：
+  - 高冷御姐：`zh_female_leidian_conversation_wvae_bigtts`
+  - 妩媚御姐：`ICL_da05661f8c64`
+  - 性感御姐：`ICL_f197cd5eb232`
+  - 撩人御姐：`ICL_e6bae51d37fe`
+  - 甜心小美：`ICL_bad46416a2b7`
+  - 温柔桃子（默认）：`zh_female_wenroutaozi_uranus_bigtts`
+- 完整表（含 `voiceId`、名称、性别、标签、语种）内置于 `src/providers/doubao-voices.mjs`：中文女声 143、中文男声 181、英文 61（与中文共用 12 个 `style_id`）。
+- `aitts voices doubao` 列出全部音色，支持关键词过滤：`aitts voices doubao 御姐`、`aitts voices doubao 撩人御姐`。
+- 配置登录 Cookie 后 CLI 会在线刷新 `/alice/user_voice/recommend`（可含账号 UGC/复刻音色）；无 Cookie 时使用内置离线表。
 
 ## 2. 旧版 WebSocket（游客配额受限）
 
@@ -165,14 +146,15 @@ wss://ws-samantha.doubao.com/samantha/audio/tts
 
 App 允许最多 3 个音色按百分比混合，流程：试听预生成混合音色 → 保存/创建混合音色 → 之后的 TTS 用返回的 `style_id` 作为 `speaker`。相关接口均需登录 Cookie（`/alice/*` 在游客态返回 `710012001 登录已过期`）。
 
-### 3.1 音色列表（需要 Cookie）
+### 3.1 音色列表
 
-- `POST /alice/user_voice/recommend`
-  Body：`{"page_index":1,"page_size":30,"recommend_type":10,"language_code":"zh","tab_key":"female","bot_name":"","bot_desc":"","voice_id":"","bot_id":"","bot_model_type":""}`
-  返回 `ugc_voice_list`（每项含 `id`(voice_id)、`style_id`、`name`、`icon`、`preview.preview_audio/preview_text`、`tag_list`、`language_code` 等）。
-- 其它：`POST /alice/user_voice/tab`（推荐/女声/男声/角色/口音 tab）、`POST /alice/user_voice/pgc_voice_list`、`POST /alice/user_voice/list`（我的复刻音色）。
-- Tab 定义：`1=推荐(recommend_type 1)`、`2=female`、`3=male`、`4=characters`、`5=accent`（`recommend_type 10`）。
-- 过滤掉 `style_id` 以 `BV` 开头的项。
+- `POST /alice/user_voice/recommend?aid=497858&device_platform=web&version_code=20800&pc_version=3.51.5&region=CN&samantha_web=1`
+  Body：`{"page_index":1,"page_size":100,"recommend_type":1,"language_code":"zh"}` 分页返回全部中文音色；英文传 `language_code:"en"`。
+  返回 `ugc_voice_list`（每项含 `id`(voice_id)、`style_id`、`name`、`icon`、`preview.preview_audio/preview_text`、`tag_list`、`language_code`、`style_id_phone_call` 等）及 `has_more`。
+- 实测带公共 query 参数可匿名返回完整目录；CLI 已内置离线表，配 Cookie 后可在线刷新（含账号 UGC/复刻音色）。
+- 旧版 Web tab：`recommend_type=10` + `tab_key` 为 `female`/`male`/`characters`/`accent`；`recommend_type=1` 已覆盖全部官方音色。
+- 其它：`POST /alice/user_voice/tab`、`POST /alice/user_voice/pgc_voice_list`、`POST /alice/user_voice/list`（我的复刻音色）。
+- 内置表包含 `BV*_streaming` 音色（仅排除服务端无音频的 `BV700_streaming`）。
 
 ### 3.2 试听混合音色
 
@@ -184,14 +166,14 @@ App 允许最多 3 个音色按百分比混合，流程：试听预生成混合�
   "speech_rate_f64": 1,
   "bot_language": "zh",
   "voice_list": [
-    { "voice_id": "", "style_id": "zh_female_wenroutaozi_uranus_bigtts", "percentage": 60 },
-    { "voice_id": "", "style_id": "zh_male_ahu_conversation_wvae_bigtts", "percentage": 40 }
+    { "voice_id": "104", "style_id": "zh_female_wenroutaozi_uranus_bigtts", "percentage": 60 },
+    { "voice_id": "2341563809026", "style_id": "zh_male_ahu_conversation_wvae_bigtts", "percentage": 40 }
   ]
 }
 ```
 
 - 字段名来自 App 序列化模型 `MixPreviewCreateRequest`（`pitch_f64`, `speech_rate_f64`, `bot_language`, `voice_list`）。
-- `voice_list` 项为 `MixPreviewVoiceItemRequest`：`voice_id`（歌声/UGC 的 id，可为空）、`style_id`（官方音色 style_id）、`percentage`（整数百分比，总和 100）。
+- `voice_list` 项为 `MixPreviewVoiceItemRequest`：`voice_id`（目录中的 `id`，如温柔桃子为 `"104"`）、`style_id`（官方音色 `style_id`）、`percentage`（整数百分比，总和 100）。CLI 会根据内置音色表自动填 `voice_id`。
 - 返回试听音频（`--preview` 会尝试从响应中提取 url/base64 并保存）。
 
 ### 3.3 创建混合音色

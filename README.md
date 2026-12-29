@@ -4,7 +4,7 @@
 
 | Provider | 说明 | 鉴权 | 音色 |
 | --- | --- | --- | --- |
-| `doubao` (`db`) | 豆包 App/Web VoiceGenie TTS（**免登录**） | 无（混合音色需 Cookie） | 任意 `style_id`（默认 `zh_female_wenroutaozi_uranus_bigtts`），支持混音 |
+| `doubao` (`db`) | 豆包 App/Web VoiceGenie TTS（**免登录**） | 无（混合音色需 Cookie） | 内置 372 个实测可用 `style_id`（默认 `zh_female_wenroutaozi_uranus_bigtts`），支持混音 |
 | `deepseek-app` (`ds`) | DeepSeek App/网页内置朗读 TTS（免费账号） | `userToken` | `mira` 贝壳 / `echo` 白浪 / `stella` 海星 / `tide` 暗潮 |
 | `deepseek-api` (`ds-api`) | DeepSeek 开放平台 `/v1/tools/tts` | API Key（计费） | `stella` / `tide` |
 
@@ -24,7 +24,9 @@ npm link            # 或直接 node bin/aitts ...
 aitts say -p doubao "你好，这是豆包语音" -o out.wav
 aitts say -p doubao --rate 1.2 --pitch 0.5 --voice zh_female_taozi_conversation_v4_wvae_bigtts "测试" -o out.mp3
 aitts say -p doubao -f novel.txt --split 400 -o novel.wav   # 长文本自动分段合成
-aitts voices doubao          # 25 个实测可用音色（均有 id/名称/性别）
+aitts voices doubao          # 372 个实测可用音色（含 id/名称/性别/标签/语种）
+aitts voices doubao 御姐     # 关键词过滤，例如：撩人御姐 ICL_e6bae51d37fe
+aitts say -p doubao -v ICL_e6bae51d37fe "嗨，我是撩人御姐。" -o out.wav
 aitts demo doubao -o demo.wav
 
 # 豆包音色混合（需登录 Cookie：sessionid/sid_guard/uid_tt 整串）
@@ -105,7 +107,7 @@ AITTS_CONFIG          # 覆盖配置文件路径（默认 ~/.config/aitts/config
 ## 注意事项
 
 - `doubao` 走 `wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie`（公开 `api_app_key`），无需登录即可合成；旧 `ws-samantha` 游客受限（`tourist reach limited`）。
-- `doubao` 内置 25 个实测可用音色；长文本默认自动按标点/字符上限（400）分段合成并拼接，`--split` 可调；分段间隔发送避免丢段。
+- `doubao` 内置 372 个实测可用音色（中文 323 + 英文 61 - 12 个双语共用 `style_id`；含 `撩人御姐 ICL_e6bae51d37fe`）；`aitts voices doubao <关键词>` 可过滤。长文本默认自动按标点/字符上限（400）分段合成并拼接，`--split` 可调；分段间隔发送避免丢段。
 - `doubao` 混音调用 `/alice/audio/conf_create_bot_voice`（最多 3 个音色、百分比和 100），该接口需登录 Cookie；同一 `style_id` 可用于后续 TTS。
 - `deepseek-app` 的 ticket 一次性有效，CLI 每次合成都重新取票。
 - `deepseek-app` 的 TTS 按 `chat_session_id + message_id` 在服务端取原文，不能直接传任意文本；`say` 会自动建临时会话并尝试朗读该消息。
