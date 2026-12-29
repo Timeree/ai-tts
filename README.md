@@ -67,6 +67,10 @@ aitts config path
 
 # 自检
 aitts doctor --json
+
+# 从 git 更新
+aitts update                  # 拉取当前分支最新代码（要求工作区干净）
+aitts update --check          # 仅检查是否有更新
 ```
 
 ## 常用参数
@@ -109,6 +113,7 @@ AITTS_CONFIG          # 覆盖配置文件路径（默认 ~/.config/aitts/config
 - `doubao` 走 `wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie`（公开 `api_app_key`），无需登录即可合成；旧 `ws-samantha` 游客受限（`tourist reach limited`）。
 - `doubao` 内置 372 个实测可用音色（中文 323 + 英文 61 - 12 个双语共用 `style_id`；含 `撩人御姐 ICL_e6bae51d37fe`）；`aitts voices doubao <关键词>` 可过滤。长文本默认自动按标点/字符上限（400）分段合成并拼接，`--split` 可调；分段间隔发送避免丢段。
 - `doubao` 混音调用 `/alice/audio/conf_create_bot_voice`（最多 3 个音色、百分比和 100），该接口需登录 Cookie；同一 `style_id` 可用于后续 TTS。
+- `aitts update` 在源码目录执行 `git fetch` + `git pull --ff-only`；有未提交修改时会拒绝更新，`--check` 只检查不修改，`--json` 输出机器可读结果。
 - `deepseek-app` 的 ticket 一次性有效，CLI 每次合成都重新取票。
 - `deepseek-app` 的 TTS 按 `chat_session_id + message_id` 在服务端取原文，不能直接传任意文本；`say` 会自动建临时会话并尝试朗读该消息。
 - `deepseek-app` 的 `userToken` 从已登录的 `chat.deepseek.com` 的 `localStorage.userToken.value` 获取（64 字符不透明串）；App 登录态需自行抓包或导出。

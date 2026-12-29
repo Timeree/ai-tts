@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { CONFIG_PATH, readConfig, writeConfig, getPath, setPath, unsetPath } from './config.mjs'
 import { parseArgs, readTextInput, writeFileBytes, encodeAudio, playFile, defaultOutPath, jsonPrint, wavFromPcm } from './util.mjs'
 import { DeepSeekAppClient, VOICES as APP_VOICES } from './providers/deepseek-app.mjs'
@@ -20,6 +22,7 @@ Usage:
   aitts login <provider> [token|-]            Save token/key/cookie (stdin if omitted)
   aitts config <path|list|get|set|unset> ...  Manage config
   aitts doctor                                Check config and connectivity
+  aitts update [remote] [--check]             Pull latest code from git
   aitts providers                             List providers
 
 Options:
@@ -407,6 +410,65 @@ function cmdConfig(opts, cfg) {
   throw new Error('Usage: aitts config <path|list|get|set|unset> ...')
 }
 
+function findRepoRoot() {
+  let dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  while (true) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  throw new Error('当前安装不是 git 仓库（找不到 .git），无法更新')
+}
+
+function gitOut(cwd, args) {
+  try {
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  } catch (e) {
+    const msg = String(e.stderr || e.stdout || e.message || '').trim()
+    throw new Error(`git ${args.join(' ')} 失败: ${msg}`)
+  }
+}
+
+function cmdUpdate(opts) {
+  const repo = findRepoRoot()
+  const remote = opts._[1] || 'origin'
+  const branch = gitOut(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (branch === 'HEAD') throw new Error('当前处于 detached HEAD，无法自动更新')
+  const before = gitOut(repo, ['rev-parse', 'HEAD'])
+  if (!opts.check) {
+    const dirty = gitOut(repo, ['status', '--porcelain', '--untracked-files=no'])
+    if (dirty) throw new Error('工作区有未提交修改，请先提交或执行 git stash 后再更新')
+  }
+  const remotes = gitOut(repo, ['remote']).split('\n').map(s => s.trim()).filter(Boolean)
+  if (!remotes.includes(remote)) throw new Error(`未找到 git remote: ${remote}`)
+  if (opts.verbose) console.error(`→ git fetch ${remote}`)
+  gitOut(repo, ['fetch', '--prune', remote])
+  const targetRef = `${remote}/${branch}`
+  try { gitOut(repo, ['rev-parse', '--verify', '--quiet', targetRef]) }
+  catch { throw new Error(`远程 ${remote} 上未找到分支 ${branch}`) }
+  const target = gitOut(repo, ['rev-parse', targetRef])
+  if (opts.check) {
+    const [ahead, behind] = gitOut(repo, ['rev-list', '--left-right', '--count', `HEAD...${targetRef}`]).split(/\s+/).map(Number)
+    const out = { repo, branch, remote, current: before, remoteHead: target, upToDate: !behind, ahead: ahead || 0, behind: behind || 0 }
+    if (opts.json) return jsonPrint(out)
+    console.log(`repo: ${repo}\nbranch: ${branch}\nlocal: ${before.slice(0, 7)}  remote: ${target.slice(0, 7)}`)
+    console.log(behind ? `可更新：落后 ${behind} 个提交` : `已是最新${ahead ? `（本地领先 ${ahead} 个提交）` : ''}`)
+    return
+  }
+  if (target !== before) {
+    if (opts.verbose) console.error(`→ git pull --ff-only ${remote} ${branch}`)
+    gitOut(repo, ['pull', '--ff-only', remote, branch])
+  }
+  const after = gitOut(repo, ['rev-parse', 'HEAD'])
+  const updated = after !== before
+  const commits = updated ? gitOut(repo, ['log', '--oneline', `${before}..${after}`]).split('\n').filter(Boolean) : []
+  const out = { repo, branch, remote, before, after, updated, commits }
+  if (opts.json) return jsonPrint(out)
+  if (updated) console.log(`已更新 ${branch}: ${before.slice(0, 7)} -> ${after.slice(0, 11)} (${commits.length} 个提交)`)
+  else console.log(`已是最新 (${branch} ${after.slice(0, 7)})`)
+}
+
 async function cmdDoctor(opts, cfg) {
   const out = { config: CONFIG_PATH, providers: {} }
   const app = cfgProvider(cfg, 'deepseek-app')
@@ -458,6 +520,7 @@ export async function main() {
   if (cmd === 'login') return cmdLogin(opts, cfg)
   if (cmd === 'config') return cmdConfig(opts, cfg)
   if (cmd === 'doctor') return cmdDoctor(opts, cfg)
+  if (cmd === 'update') return cmdUpdate(opts)
   if (cmd === 'version' || cmd === '--version') return console.log('aitts 0.1.0')
   throw new Error(`Unknown command: ${cmd}\nRun: aitts --help`)
 }
