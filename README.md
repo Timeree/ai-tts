@@ -23,7 +23,8 @@ npm link            # 或直接 node bin/aitts ...
 # 豆包（免登录，直接可合成）
 aitts say -p doubao "你好，这是豆包语音" -o out.wav
 aitts say -p doubao --rate 1.2 --pitch 0.5 --voice zh_female_taozi_conversation_v4_wvae_bigtts "测试" -o out.mp3
-aitts voices doubao
+aitts say -p doubao -f novel.txt --split 400 -o novel.wav   # 长文本自动分段合成
+aitts voices doubao          # 25 个实测可用音色（均有 id/名称/性别）
 aitts demo doubao -o demo.wav
 
 # 豆包音色混合（需登录 Cookie：sessionid/sid_guard/uid_tt 整串）
@@ -74,6 +75,7 @@ aitts doctor --json
     --rate <n>               语速（doubao 0.7-2.0，默认 1）
     --pitch <n>              音调（doubao -3..3，默认 0）
     --language <code>        语言（默认 zh）
+    --split <n>              豆包长文本自动分段长度（默认 400 字符）
     --cookie <str>           豆包登录 Cookie（混音/在线音色表）
     --name <str>             混合音色名称
     --preview                混音试听
@@ -103,6 +105,7 @@ AITTS_CONFIG          # 覆盖配置文件路径（默认 ~/.config/aitts/config
 ## 注意事项
 
 - `doubao` 走 `wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie`（公开 `api_app_key`），无需登录即可合成；旧 `ws-samantha` 游客受限（`tourist reach limited`）。
+- `doubao` 内置 25 个实测可用音色；长文本默认自动按标点/字符上限（400）分段合成并拼接，`--split` 可调；分段间隔发送避免丢段。
 - `doubao` 混音调用 `/alice/audio/conf_create_bot_voice`（最多 3 个音色、百分比和 100），该接口需登录 Cookie；同一 `style_id` 可用于后续 TTS。
 - `deepseek-app` 的 ticket 一次性有效，CLI 每次合成都重新取票。
 - `deepseek-app` 的 TTS 按 `chat_session_id + message_id` 在服务端取原文，不能直接传任意文本；`say` 会自动建临时会话并尝试朗读该消息。

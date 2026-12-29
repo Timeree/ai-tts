@@ -33,6 +33,7 @@ Options:
       --rate <n>             Speech rate (doubao: 0.7-2.0, default 1)
       --pitch <n>            Pitch (doubao: -3..3, default 0)
       --language <code>      Language (default: zh)
+      --split <n>            Auto-split long text into chunks of n chars (doubao, default 400)
       --cookie <str>         Doubao login cookie (for mix/online voices)
       --name <str>           Mix name (saved locally)
       --preview              Preview mix before saving (doubao mix)
@@ -317,6 +318,7 @@ async function cmdSay(opts, cfg) {
       language: opts.language || c.language || 'zh',
       format: opts.format === 'pcm' ? 'pcm' : 'wav',
       timeout: opts.timeout ? Number(opts.timeout) : undefined,
+      maxChars: opts.split ? Number(opts.split) : 400,
     })
   } else if (provider === 'deepseek-app') {
     await maybeSetVoice(client, provider, opts, cfg)

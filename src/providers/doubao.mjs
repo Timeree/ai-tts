@@ -1,23 +1,38 @@
-import { uuid } from '../util.mjs'
-import { wavFromPcm } from '../util.mjs'
+import { uuid, sleep, wavFromPcm } from '../util.mjs'
 
 export const WS_ENDPOINT = 'wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie'
 export const APP_KEY = 'GOqQpfo1fO7slHv8'
 export const DEFAULT_BASE_URL = 'https://www.doubao.com'
 export const DEFAULT_VOICE = 'zh_female_wenroutaozi_uranus_bigtts'
 
-// Built-in fallback table. The real catalogue comes from /alice/user_voice/recommend when a cookie is configured.
+// Built-in table: all style_ids verified to produce distinct audio on the no-login VoiceGenie endpoint
+// (2026-12-29 sweep of 230+ official Volcengine IDs). With a login cookie, `aitts voices doubao` also queries /alice/user_voice/recommend.
 export const VOICES = [
   { id: 'zh_female_wenroutaozi_uranus_bigtts', name: '温柔桃子', gender: 'female', desc: '默认音色', languages: ['zh'] },
+  { id: 'zh_female_wenroutaozi_v2_mars_bigtts', name: '温柔桃子 v2', gender: 'female', desc: '旧版桃子', languages: ['zh'] },
   { id: 'zh_female_taozi_conversation_v4_wvae_bigtts', name: '桃子', gender: 'female', desc: '对话女声', languages: ['zh'] },
   { id: 'zh_male_ahu_conversation_wvae_bigtts', name: '阿虎', gender: 'male', desc: '对话男声', languages: ['zh'] },
-  { id: 'zh_male_chunhou_uranus_bigtts', name: '醇厚', gender: 'male', desc: '低沉男声', languages: ['zh'] },
-  { id: 'zh_female_shuangkuaisisi_moon_bigtts', name: '爽快思思', gender: 'female', desc: '爽快女声', languages: ['zh'] },
-  { id: 'zh_female_tianmeitaozi_mars_bigtts', name: '甜美桃子', gender: 'female', desc: '甜美女声', languages: ['zh'] },
-  { id: 'zh_female_cancan_mars_bigtts', name: '灿灿', gender: 'female', desc: '活力女声', languages: ['zh'] },
-  { id: 'zh_female_meilinvyou_moon_bigtts', name: '魅力女友', gender: 'female', desc: '温柔女声', languages: ['zh'] },
-  { id: 'en_female_sarah_conversation_bigtts', name: 'Sarah', gender: 'female', desc: '英文女声', languages: ['en'] },
-  { id: 'en_male_adam_conversation_bigtts', name: 'Adam', gender: 'male', desc: '英文男声', languages: ['en'] },
+  { id: 'zh_female_maomao_conversation_wvae_bigtts', name: '文静毛毛', gender: 'female', desc: '温柔女声', languages: ['zh'] },
+  { id: 'zh_female_sophie_conversation_wvae_bigtts', name: '魅力苏菲', gender: 'female', desc: '多语种女声', languages: ['zh'] },
+  { id: 'zh_female_kailangjiejie_moon_bigtts', name: '开朗姐姐', gender: 'female', desc: '开朗女声', languages: ['zh'] },
+  { id: 'zh_female_qingchezizi_moon_bigtts', name: '清澈梓梓', gender: 'female', desc: '清澈女声', languages: ['zh'] },
+  { id: 'zh_female_qinqienvsheng_moon_bigtts', name: '亲切女声', gender: 'female', desc: '亲切女声', languages: ['zh'] },
+  { id: 'zh_female_tianmeixiaoyuan_moon_bigtts', name: '甜美小源', gender: 'female', desc: '甜美女声', languages: ['zh'] },
+  { id: 'zh_female_tianmeiyueyue_moon_bigtts', name: '甜美悦悦', gender: 'female', desc: '甜美女声', languages: ['zh'] },
+  { id: 'zh_female_wenrouxiaoya_moon_bigtts', name: '温柔小雅', gender: 'female', desc: '温柔女声', languages: ['zh'] },
+  { id: 'zh_female_xinlingjitang_moon_bigtts', name: '心灵鸡汤', gender: 'female', desc: '治愈女声', languages: ['zh'] },
+  { id: 'zh_male_dongfanghaoran_moon_bigtts', name: '东方浩然', gender: 'male', desc: '沉稳男声', languages: ['zh'] },
+  { id: 'zh_male_jieshuoxiaoming_moon_bigtts', name: '解说小明', gender: 'male', desc: '解说男声', languages: ['zh'] },
+  { id: 'zh_male_linjiananhai_moon_bigtts', name: '邻家男孩', gender: 'male', desc: '少年男声', languages: ['zh'] },
+  { id: 'zh_male_M100_conversation_wvae_bigtts', name: '悠悠君子', gender: 'male', desc: '多语种男声', languages: ['zh'] },
+  { id: 'zh_male_qingyiyuxuan_mars_bigtts', name: '清逸语轩', gender: 'male', desc: '清朗男声', languages: ['zh'] },
+  { id: 'zh_male_xudong_conversation_wvae_bigtts', name: '旭东', gender: 'male', desc: '对话男声', languages: ['zh'] },
+  { id: 'en_female_dacey_conversation_wvae_bigtts', name: 'Dacey', gender: 'female', desc: '英文女声', languages: ['en'] },
+  { id: 'en_female_emily_mars_bigtts', name: 'Emily', gender: 'female', desc: '英文女声', languages: ['en'] },
+  { id: 'en_female_lauren_moon_bigtts', name: 'Lauren', gender: 'female', desc: '英文女声', languages: ['en'] },
+  { id: 'en_female_sarah_new_conversation_wvae_bigtts', name: 'Sarah', gender: 'female', desc: '英文女声', languages: ['en'] },
+  { id: 'en_male_charlie_conversation_wvae_bigtts', name: 'Charlie', gender: 'male', desc: '英文男声', languages: ['en'] },
+  { id: 'en_male_jason_conversation_wvae_bigtts', name: 'Jason', gender: 'male', desc: '英文男声', languages: ['en'] },
 ]
 
 function encVarint(n) {
@@ -93,7 +108,7 @@ function decodeResponse(buf) {
   }
 }
 
-function splitText(text, maxChars = 400) {
+export function splitText(text, maxChars = 400) {
   const s = String(text || '').trim()
   if (!s) return []
   if (s.length <= maxChars) return [s]
@@ -271,10 +286,10 @@ export class DoubaoClient {
     return json ? (json.data !== undefined ? json.data : json) : text
   }
 
-  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout } = {}) {
+  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout, maxChars = 400 } = {}) {
     if (!text || !text.trim()) throw new Error('No text to synthesize')
     const ms = timeout || this.timeout
-    const chunks = splitText(text)
+    const chunks = splitText(text, Math.max(50, Number(maxChars) || 400))
     const params = new URLSearchParams({
       api_app_key: APP_KEY,
       namespace: 'VoiceGenie',
@@ -312,6 +327,7 @@ export class DoubaoClient {
       if (sess.event === 'SessionFailed') throw new Error(`Doubao TTS session failed: ${sess.statusText || sess.payload || sess.statusCode}`)
       for (const chunk of chunks) {
         ws.send(encodeRequest({ event: 'BidirectionalTTS', taskId, payload: JSON.stringify({ text: chunk }) }))
+        if (chunks.length > 1) await sleep(40)
       }
       ws.send(encodeRequest({ event: 'EndTTS', taskId }))
       while (true) {

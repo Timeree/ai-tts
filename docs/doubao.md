@@ -104,9 +104,47 @@ wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie
 - `tts.extra.post_process.speech_rate` 控制语速（App 范围 0.7–2.0，1 为原速）；`pitch` 控制音调（App 范围 -3..3，0 为原调）。CLI 映射 `--rate` / `--pitch`。
 - 实测：仅 `zh_female_wenroutaozi_uranus_bigtts`（默认）、`zh_female_taozi_conversation_v4_wvae_bigtts`、`zh_male_ahu_conversation_wvae_bigtts` 等部分 style 生效；未识别 style 会回退默认音色。
 
-### 1.5 长文本分段
+### 1.5 长文本与自动分段
 
-同一 session 内可连续发送多个 `BidirectionalTTS`，最后发一次 `EndTTS` 即可拼接完整音频。CLI 默认按标点切分到 ≤400 字符/段。
+- VoiceGenie 支持长文本单次输入（实测 1100/2750 字可返回音频），但长任务耗时很长，且老实现会因客户端 keepalive ping 超时断开；因此 CLI 默认**自动分段合成**：
+  - `splitText` 按 `。！？!?；;` 及换行切句，再按字符数上限（默认 `--split 400`）合并成段；无标点长句按字符硬切。
+  - 同一 session 顺序发送多段 `BidirectionalTTS`（每段间隔 40ms，实测间隔 0 会丢段），最后发一次 `EndTTS`；服务端把各段音频按顺序流式返回，CLI 拼接全部 PCM 后包 WAV。
+  - 实测 300 字文本：单次请求 131.71s vs 5 段×60 字 131.67s（时长一致）；720 字自动分 2 段约 12.7s 完成；1920 字自动分 5 段约 86s 完成。
+- 结果元数据（`--json`）包含 `meta.chunks` 与 `meta.taskId`。
+
+### 1.6 免登录可用音色（实测 25 个）
+
+对 230+ 个官方 Volcengine 音色 ID 逐个调用 VoiceGenie 验证，以下 25 个会生成独立音色（其余多数回退到默认音色 `zh_female_wenroutaozi_uranus_bigtts`）。`aitts voices doubao` 内置该表；配置 Cookie 后同时请求 `/alice/user_voice/recommend` 获取账号完整列表。
+
+| style_id | 名称 | 性别 | 语种 |
+| --- | --- | --- | --- |
+| zh_female_wenroutaozi_uranus_bigtts | 温柔桃子（默认） | 女 | zh |
+| zh_female_wenroutaozi_v2_mars_bigtts | 温柔桃子 v2 | 女 | zh |
+| zh_female_taozi_conversation_v4_wvae_bigtts | 桃子 | 女 | zh |
+| zh_male_ahu_conversation_wvae_bigtts | 阿虎 | 男 | zh |
+| zh_female_maomao_conversation_wvae_bigtts | 文静毛毛 | 女 | zh |
+| zh_female_sophie_conversation_wvae_bigtts | 魅力苏菲 | 女 | zh |
+| zh_female_kailangjiejie_moon_bigtts | 开朗姐姐 | 女 | zh |
+| zh_female_qingchezizi_moon_bigtts | 清澈梓梓 | 女 | zh |
+| zh_female_qinqienvsheng_moon_bigtts | 亲切女声 | 女 | zh |
+| zh_female_tianmeixiaoyuan_moon_bigtts | 甜美小源 | 女 | zh |
+| zh_female_tianmeiyueyue_moon_bigtts | 甜美悦悦 | 女 | zh |
+| zh_female_wenrouxiaoya_moon_bigtts | 温柔小雅 | 女 | zh |
+| zh_female_xinlingjitang_moon_bigtts | 心灵鸡汤 | 女 | zh |
+| zh_male_dongfanghaoran_moon_bigtts | 东方浩然 | 男 | zh |
+| zh_male_jieshuoxiaoming_moon_bigtts | 解说小明 | 男 | zh |
+| zh_male_linjiananhai_moon_bigtts | 邻家男孩 | 男 | zh |
+| zh_male_M100_conversation_wvae_bigtts | 悠悠君子 | 男 | zh |
+| zh_male_qingyiyuxuan_mars_bigtts | 清逸语轩 | 男 | zh |
+| zh_male_xudong_conversation_wvae_bigtts | 旭东 | 男 | zh |
+| en_female_dacey_conversation_wvae_bigtts | Dacey | 女 | en |
+| en_female_emily_mars_bigtts | Emily | 女 | en |
+| en_female_lauren_moon_bigtts | Lauren | 女 | en |
+| en_female_sarah_new_conversation_wvae_bigtts | Sarah | 女 | en |
+| en_male_charlie_conversation_wvae_bigtts | Charlie | 男 | en |
+| en_male_jason_conversation_wvae_bigtts | Jason | 男 | en |
+
+- 少部分其它官方 ID（如 `multi_*_v3_uranus_bigtts`、`zh_female_cancan_*`、`zh_female_shuangkuaisisi_*`）会回退默认音色；传入未验证 ID 时服务端也会回退到默认，不报错。
 
 ## 2. 旧版 WebSocket（游客配额受限）
 
@@ -197,6 +235,7 @@ aitts say "你好" --voice <上一步输出的 style_id>
 # 免登录合成（VoiceGenie）
 aitts say -p doubao "你好世界" -o out.wav
 aitts say -p doubao --rate 1.2 --pitch 0.5 -v zh_female_taozi_conversation_v4_wvae_bigtts "测试" -o out.mp3
+aitts say -p doubao -f novel.txt --split 400 -o novel.wav    # 自动分段合成
 aitts voices doubao
 aitts demo doubao -o demo.wav
 
