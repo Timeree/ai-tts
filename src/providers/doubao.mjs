@@ -1,12 +1,15 @@
-import { uuid, sleep, wavFromPcm } from '../util.mjs'
+import { uuid, sleep, splitText, wavFromPcm } from '../util.mjs'
 import { VOICES } from './doubao-voices.mjs'
+import { buildMixRequest } from './doubao-mix.mjs'
 
-export { VOICES }
+export { VOICES, splitText }
 
 export const WS_ENDPOINT = 'wss://frontier-audio-web-ws.doubao.com/api/v2/sami/voicegenie'
 export const APP_KEY = 'GOqQpfo1fO7slHv8'
 export const DEFAULT_BASE_URL = 'https://www.doubao.com'
 export const DEFAULT_VOICE = 'zh_female_wenroutaozi_uranus_bigtts'
+
+const WEB_QUERY = { aid: '497858', device_platform: 'web', version_code: '20800', pc_version: '3.51.5', region: 'CN', samantha_web: '1' }
 
 function encVarint(n) {
   n = Number(n)
@@ -81,24 +84,6 @@ function decodeResponse(buf) {
   }
 }
 
-export function splitText(text, maxChars = 400) {
-  const s = String(text || '').trim()
-  if (!s) return []
-  if (s.length <= maxChars) return [s]
-  const parts = s.split(/(?<=[。！？!?；;\n])/)
-  const out = []
-  let cur = ''
-  for (const p of parts) {
-    if (!p) continue
-    if ((cur + p).length > maxChars && cur) { out.push(cur.trim()); cur = '' }
-    if (p.length > maxChars) {
-      for (let i = 0; i < p.length; i += maxChars) out.push(p.slice(i, i + maxChars).trim())
-    } else cur += p
-  }
-  if (cur.trim()) out.push(cur.trim())
-  return out.filter(Boolean)
-}
-
 function makeReader(ws, timeout) {
   const queue = []
   const waiters = []
@@ -164,8 +149,25 @@ async function openSocket(url, timeout) {
   })
 }
 
-function buildSession({ speaker, speechRate, pitch, language }) {
-  const postProcess = { pitch: Number(pitch) || 0, speech_rate: Number(speechRate) || 1 }
+function buildSession({ speaker, speechRate, pitch, language, voiceExtra }) {
+  let mixExtra = voiceExtra || {}
+  if (typeof mixExtra === 'string') {
+    try { mixExtra = JSON.parse(mixExtra) } catch { throw new Error('豆包混合音色的 extra 不是有效 JSON') }
+  }
+  if (mixExtra === null) mixExtra = {}
+  if (typeof mixExtra !== 'object' || Array.isArray(mixExtra)) throw new Error('豆包混合音色的 extra 必须为对象')
+  const postProcess = mixExtra.post_process
+  const ttsExtra = {
+    cache_config: { text_type: 1, use_cache: true },
+    network_level: 7,
+    music_ext_for_tts: '',
+    ...mixExtra,
+    post_process: {
+      ...(postProcess && typeof postProcess === 'object' && !Array.isArray(postProcess) ? postProcess : {}),
+      pitch: Number(pitch) || 0,
+      speech_rate: Number(speechRate) || 1,
+    },
+  }
   return {
     business: 1,
     conversation_id: '',
@@ -177,12 +179,7 @@ function buildSession({ speaker, speechRate, pitch, language }) {
     tts: {
       speaker,
       audio_config: { bit_rate: 32000, format: 'pcm', sample_rate: 24000 },
-      extra: {
-        cache_config: { text_type: 1, use_cache: true },
-        network_level: 7,
-        post_process: postProcess,
-        music_ext_for_tts: '',
-      },
+      extra: ttsExtra,
     },
     extra: {
       enable_text_simple_report: true,
@@ -193,12 +190,7 @@ function buildSession({ speaker, speechRate, pitch, language }) {
       enable_asr_audio_context: false,
       is_server_error_retry: false,
       bot_language: language || 'zh',
-      extra: JSON.stringify({
-        post_process: postProcess,
-        cache_config: { text_type: 1, use_cache: true },
-        music_ext_for_tts: '',
-        network_level: 7,
-      }),
+      extra: JSON.stringify(ttsExtra),
     },
   }
 }
@@ -222,24 +214,14 @@ function genderFromVoice(v, tags = [], id = '') {
   return ''
 }
 
-function mixItem(v) {
-  const styleId = v.styleId ?? v.id ?? ''
-  const known = VOICES.find(x => x.id === styleId)
-  return {
-    voice_id: v.voiceId ?? known?.voiceId ?? '',
-    style_id: styleId,
-    percentage: Math.round(Number(v.percentage) || 0),
-  }
-}
-
-function findDeep(obj, pred, depth = 0) {
+function findCreatedVoice(obj, inputIds, depth = 0) {
   if (!obj || typeof obj !== 'object' || depth > 8) return null
-  if (pred(obj)) return obj
-  for (const v of Object.values(obj)) {
-    if (v && typeof v === 'object') {
-      const r = findDeep(v, pred, depth + 1)
-      if (r) return r
-    }
+  const id = obj.style_id || obj.styleId
+  if (typeof id === 'string' && id.trim() && !inputIds.has(id)) return { styleId: id, voice: obj }
+  for (const value of Object.values(obj)) {
+    if (!value || typeof value !== 'object') continue
+    const result = findCreatedVoice(value, inputIds, depth + 1)
+    if (result) return result
   }
   return null
 }
@@ -281,10 +263,11 @@ export class DoubaoClient {
     return json ? (json.data !== undefined ? json.data : json) : text
   }
 
-  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout, maxChars = 400 } = {}) {
+  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout, maxChars = 400, voiceExtra } = {}) {
     if (!text || !text.trim()) throw new Error('No text to synthesize')
     const ms = timeout || this.timeout
-    const chunks = splitText(text, Math.max(50, Number(maxChars) || 400))
+    const chunks = splitText(text, Number(maxChars))
+    const session = buildSession({ speaker, speechRate, pitch, language, voiceExtra })
     const params = new URLSearchParams({
       api_app_key: APP_KEY,
       namespace: 'VoiceGenie',
@@ -316,7 +299,7 @@ export class DoubaoClient {
       ws.send(encodeRequest({
         event: 'StartSession',
         taskId,
-        payload: JSON.stringify(buildSession({ speaker, speechRate, pitch, language })),
+        payload: JSON.stringify(session),
       }))
       const sess = await reader.until(f => f.event === 'SessionStarted' || f.event === 'SessionFailed', ms)
       if (sess.event === 'SessionFailed') throw new Error(`Doubao TTS session failed: ${sess.statusText || sess.payload || sess.statusCode}`)
@@ -353,7 +336,6 @@ export class DoubaoClient {
 
   async voices({ language = 'all', pageSize = 100 } = {}) {
     if (!this.cookie) return { voices: VOICES.map(v => ({ ...v })), defaultVoiceId: DEFAULT_VOICE, currentVoiceId: null, offline: true }
-    const query = { aid: '497858', device_platform: 'web', version_code: '20800', pc_version: '3.51.5', region: 'CN', samantha_web: '1' }
     const langs = !language || language === 'all' ? ['zh', 'en'] : [language]
     const byId = new Map()
     for (const lang of langs) {
@@ -364,7 +346,7 @@ export class DoubaoClient {
           page_size: pageSize,
           recommend_type: 1,
           language_code: lang,
-        }, query)
+        }, WEB_QUERY)
         const list = findArray(data, ['ugc_voice_list', 'voice_list', 'voices', 'list']) || []
         for (const v of list) {
           const id = v.style_id || v.styleId || v.id || ''
@@ -397,42 +379,22 @@ export class DoubaoClient {
     return { voices: voices.length ? voices : VOICES.map(v => ({ ...v })), defaultVoiceId: DEFAULT_VOICE, currentVoiceId: null, offline: !voices.length }
   }
 
-  async createMix({ voices, pitch = 0, speechRate = 1, language = 'zh' } = {}) {
-    if (!this.cookie) throw new Error('Doubao voice mixing needs a login cookie. Run: aitts login doubao <cookie>')
-    if (!Array.isArray(voices) || !voices.length) throw new Error('Mix requires at least one voice')
-    const voiceList = voices.map(mixItem)
-    const sum = voiceList.reduce((a, v) => a + v.percentage, 0)
-    if (!sum) {
-      const p = Math.floor(100 / voiceList.length)
-      voiceList.forEach((v, i) => { v.percentage = i === voiceList.length - 1 ? 100 - p * i : p })
-    } else if (sum !== 100) {
-      let acc = 0
-      voiceList.forEach((v, i) => {
-        if (i === voiceList.length - 1) v.percentage = 100 - acc
-        else { v.percentage = Math.round(v.percentage * 100 / sum); acc += v.percentage }
-      })
-    }
+  async createMix(options = {}) {
+    if (!this.cookie) throw new Error('豆包原生混音需要登录 Cookie：aitts login doubao')
+    const request = buildMixRequest(options)
     const data = await this._post('/alice/audio/conf_create_bot_voice', {
-      voice_list: voiceList,
-      pitch: Math.round((Number(pitch) || 0) * 10),
-      speech_rate: Math.round((Number(speechRate) || 1) * 10),
-      pitch_f64: Number(pitch) || 0,
-      speech_rate_f64: Number(speechRate) || 1,
-      bot_language: language || 'zh',
-    })
-    const sv = findDeep(data, o => o && typeof o === 'object' && (o.style_id || o.styleId) && (o.mix_voice_list !== undefined || o.mixVoiceList !== undefined || o.name !== undefined)) || data
-    const styleId = sv?.style_id || sv?.styleId || sv?.id || ''
-    return { styleId, voice: sv, voiceList }
+      ...request,
+      pitch: Math.round(request.pitch_f64 * 10),
+      speech_rate: Math.round(request.speech_rate_f64 * 10),
+    }, WEB_QUERY)
+    const voiceList = request.voice_list
+    const created = findCreatedVoice(data, new Set(voiceList.map(v => v.style_id)))
+    if (created) return { ...created, voiceList }
+    throw new Error('豆包未返回可用的混合音色 style_id')
   }
 
-  async previewMix({ voices, pitch = 0, speechRate = 1, language = 'zh' } = {}) {
-    if (!this.cookie) throw new Error('Doubao voice mixing needs a login cookie. Run: aitts login doubao <cookie>')
-    const voiceList = voices.map(mixItem)
-    return this._post('/alice/audio/conf_preview_create', {
-      pitch_f64: Number(pitch) || 0,
-      speech_rate_f64: Number(speechRate) || 1,
-      bot_language: language || 'zh',
-      voice_list: voiceList,
-    })
+  async previewMix(options = {}) {
+    if (!this.cookie) throw new Error('豆包原生混音需要登录 Cookie：aitts login doubao')
+    return this._post('/alice/audio/conf_preview_create', buildMixRequest(options), WEB_QUERY)
   }
 }

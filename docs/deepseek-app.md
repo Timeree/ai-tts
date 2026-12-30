@@ -90,7 +90,7 @@ wss://chat.deepseek.com/api/v0/chat/tts/
 - 正文由服务端从该 `message_id` 的消息里读取，请求里**没有 text 字段**。
 - `mode` 网页/App 朗读固定 `manual`；不是全双工语音通话的 `call/*` 协议。
 - `format=pcm`：24 kHz、单声道、s16le 裸 PCM（推荐；CLI 自动包 WAV）。
-- `format=opus`：裸 Opus packet 流（无 Ogg 容器；CLI 保留裸包，可转码/自行封装）。
+- 原始 WebSocket 也支持裸 Opus packet 流（无 Ogg 容器）。CLI 统一请求 PCM；`--format opus` 通过 ffmpeg 转成标准 Ogg Opus 文件。
 - 断线续传：再补 `audio_id`、`received_seq`、`played_seq` 查询参数（新的 ticket 仍需重新取）。
 
 #### 帧格式

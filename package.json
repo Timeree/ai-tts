@@ -1,9 +1,15 @@
 {
   "name": "ai-tts",
   "version": "0.1.0",
-  "description": "Extract and use audio generation APIs built into mainstream AI apps",
+  "private": true,
+  "description": "Unified zero-dependency CLI for voice synthesis in mainstream AI apps",
   "type": "module",
   "bin": { "aitts": "bin/aitts" },
+  "files": ["bin/", "src/", "docs/", "README.md"],
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check bin/aitts && node --check src/cli.mjs && node --check src/audio-output.mjs"
+  },
   "engines": { "node": ">=22" },
-  "scripts": { "test": "node --test" }
+  "repository": { "type": "git", "url": "git+https://github.com/Timeree/ai-tts.git" }
 }

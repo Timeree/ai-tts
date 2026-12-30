@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -18,77 +17,89 @@ export function wavFromPcm(pcm, sampleRate = 24000, channels = 1, bits = 16) {
   return Buffer.concat([header, data])
 }
 
+const VALUE_OPTIONS = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'key', 'token', 'base-url', 'rate', 'pitch', 'language', 'cookie', 'name'])
+const FLAGS = new Set(['help', 'version', 'json', 'play', 'filter-markdown', 'no-filter-markdown', 'verbose', 'preview', 'check', 'offline', 'show-secrets'])
+const SHORT_OPTIONS = new Map([['-p', 'provider'], ['-v', 'voice'], ['-o', 'out'], ['-f', 'file'], ['-s', 'session'], ['-m', 'message'], ['-h', 'help'], ['-V', 'version']])
+const NUMERIC_OPTIONS = new Set(['split', 'timeout', 'rate', 'pitch'])
+
 export function parseArgs(argv) {
   const opts = { _: [] }
-  const takes = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'mode', 'prompt', 'key', 'token', 'base-url', 'rate', 'pitch', 'language', 'cookie', 'name'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { opts._.push(...argv.slice(i + 1)); break }
-    if (a.startsWith('--')) {
-      let k = a.slice(2), v
-      const eq = k.indexOf('=')
-      if (eq >= 0) { v = k.slice(eq + 1); k = k.slice(0, eq) }
-      if (k === 'help') opts.help = true
-      else if (k === 'json' || k === 'play' || k === 'literal' || k === 'filter-markdown' || k === 'no-filter-markdown' || k === 'verbose' || k === 'preview') {
-        opts[k] = k === 'no-filter-markdown' ? { 'filter-markdown': false } : true
-        if (k === 'no-filter-markdown') opts['filter-markdown'] = false
-      } else if (takes.has(k)) { if (v === undefined) v = argv[++i]; opts[k] = v }
-      else opts[k] = v === undefined ? true : v
-    } else if (a === '-p') opts.provider = argv[++i]
-    else if (a === '-v') opts.voice = argv[++i]
-    else if (a === '-o') opts.out = argv[++i]
-    else if (a === '-f') opts.file = argv[++i]
-    else if (a === '-s') opts.session = argv[++i]
-    else if (a === '-m') opts.message = argv[++i]
-    else opts._.push(a)
+    if (a === '-' || !a.startsWith('-')) { opts._.push(a); continue }
+    const eq = a.indexOf('=')
+    const flag = eq < 0 ? a : a.slice(0, eq)
+    const k = flag.startsWith('--') ? flag.slice(2) : SHORT_OPTIONS.get(flag)
+    if (VALUE_OPTIONS.has(k)) {
+      const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
+      const negative = NUMERIC_OPTIONS.has(k) && /^-(?:\d|\.\d)/.test(value)
+      if (!value || (eq < 0 && value.startsWith('-') && value !== '-' && !negative)) throw new Error(`选项 ${flag} 缺少值`)
+      opts[k] = value
+    } else if (FLAGS.has(k)) {
+      if (eq >= 0) throw new Error(`选项 ${flag} 不接受值`)
+      if (k === 'no-filter-markdown') opts['filter-markdown'] = false
+      else opts[k] = true
+    } else throw new Error(`未知选项 ${flag}`)
   }
   return opts
 }
 
 export function readTextInput(opts, positional) {
-  if (opts.file) return fs.readFileSync(opts.file, 'utf8')
+  if (opts.file) return fs.readFileSync(opts.file === '-' ? 0 : opts.file, 'utf8')
   if (positional.length && positional[0] === '-') return fs.readFileSync(0, 'utf8')
   if (positional.length) return positional.join(' ')
   if (!process.stdin.isTTY) { const s = fs.readFileSync(0, 'utf8'); if (s) return s }
   return ''
 }
 
-export function writeFileBytes(out, bytes) {
-  const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
-  if (out === '-') { process.stdout.write(b); return '-' }
-  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
-  fs.writeFileSync(out, b)
-  return out
+export function withTempDir(parent, run) {
+  const dir = fs.mkdtempSync(path.join(parent, '.ai-tts-'))
+  try { return run(dir) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
-export function hasCmd(cmd) {
-  const r = spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' })
-  return r.status === 0
+export function replaceFile(file, write) {
+  const target = path.resolve(file)
+  const parent = path.dirname(target)
+  fs.mkdirSync(parent, { recursive: true })
+  return withTempDir(parent, dir => {
+    const temp = path.join(dir, path.basename(target))
+    const result = write(temp)
+    fs.renameSync(temp, target)
+    return result
+  })
 }
 
-export function playFile(file) {
-  const player = hasCmd('ffplay') ? ['ffplay', ['-loglevel', 'error', '-nodisp', '-autoexit', file]] : hasCmd('mpv') ? ['mpv', ['--no-video', '--really-quiet', file]] : null
-  if (!player) throw new Error('No audio player found (install ffplay or mpv)')
-  const r = spawnSync(player[0], player[1], { stdio: 'inherit' })
-  if (r.status !== 0) throw new Error(`${player[0]} exited with ${r.status}`)
-}
-
-export function encodeAudio(wavBytes, outPath) {
-  const ext = path.extname(outPath).toLowerCase()
-  if (!['.mp3', '.ogg', '.m4a', '.opus', '.flac', '.aac'].includes(ext)) return writeFileBytes(outPath, wavBytes)
-  if (!hasCmd('ffmpeg')) throw new Error('ffmpeg is required for this output format')
-  const tmp = `${outPath}.tmp-${process.pid}.wav`
-  fs.writeFileSync(tmp, wavBytes)
-  const args = ['-y', '-loglevel', 'error', '-i', tmp, ...(ext === '.mp3' ? ['-b:a', '64k'] : []), outPath]
-  const r = spawnSync('ffmpeg', args, { stdio: 'inherit' })
-  try { fs.unlinkSync(tmp) } catch {}
-  if (r.status !== 0) throw new Error('ffmpeg conversion failed')
-  return outPath
-}
-
-export function defaultOutPath(voice) {
-  const safe = String(voice || 'audio').replace(/[^a-z0-9_.-]+/gi, '_')
-  return `aitts-${safe}.wav`
+export function numberOption(value, name, min, max, integer = false) {
+  const n = typeof value === 'string' && !value.trim() ? NaN : Number(value)
+  if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isSafeInteger(n))) {
+    throw new Error(`${name} 必须是 ${min} 至 ${max} 之间的${integer ? '整数' : '数值'}`)
+  }
+  return n
 }
 
 export function jsonPrint(v) { process.stdout.write(JSON.stringify(v, null, 2) + '\n') }
+
+export function splitText(text, maxChars = 400) {
+  if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new Error('分段长度必须是正整数')
+  const s = String(text ?? '').trim()
+  if (!s) return []
+  if (s.length <= maxChars) return [s]
+  const chars = [...s]
+  const out = []
+  for (let begin = 0; begin < chars.length;) {
+    let end = Math.min(begin + maxChars, chars.length)
+    if (end < chars.length) {
+      let cut = end
+      while (cut > begin && !/[。！？.!?；;\n]/u.test(chars[cut - 1])) cut--
+      if (cut === begin) {
+        cut = end
+        while (cut > begin && !/\s/u.test(chars[cut - 1])) cut--
+      }
+      if (cut > begin) end = cut
+    }
+    out.push(chars.slice(begin, end).join(''))
+    begin = end
+  }
+  return out
+}

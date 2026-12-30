@@ -1,4 +1,4 @@
-import { wavFromPcm } from '../util.mjs'
+import { splitText, wavFromPcm } from '../util.mjs'
 
 export const VOICES = [
   { id: 'stella', name: 'Stella', gender: 'female', desc: 'female, default', languages: 10, default: true },
@@ -36,7 +36,11 @@ export class DeepSeekApiClient {
         const err = new Error(`DeepSeek API TTS HTTP ${res.status}: ${t.slice(0, 300)}`)
         err.status = res.status; err.body = t; throw err
       }
+      const contentType = res.headers.get('content-type') || ''
       const b = Buffer.from(await res.arrayBuffer())
+      if (!b.length || b.length % 2 || /json|text\/|audio\/(?:x-)?wav/i.test(contentType) || b.toString('ascii', 0, 4) === 'RIFF') {
+        throw new Error('DeepSeek API TTS returned invalid PCM audio')
+      }
       pcmParts.push(b)
     }
     const pcm = Buffer.concat(pcmParts)
@@ -44,19 +48,4 @@ export class DeepSeekApiClient {
       ? { bytes: pcm, raw: pcm, format: 'pcm', sourceFormat: 'pcm', meta: { voice, chunks: chunks.length } }
       : { bytes: wavFromPcm(pcm, 24000, 1, 16), raw: pcm, format: 'wav', sourceFormat: 'pcm', meta: { voice, chunks: chunks.length } }
   }
-}
-
-function splitText(text, maxChars) {
-  const s = text.trim()
-  if (s.length <= maxChars) return [s]
-  const out = []
-  let cur = ''
-  for (const line of s.split(/(?<=[。！？.!?\n])/)) {
-    if ((cur + line).length > maxChars && cur) { out.push(cur.trim()); cur = '' }
-    if (line.length > maxChars) {
-      for (let i = 0; i < line.length; i += maxChars) out.push(line.slice(i, i + maxChars))
-    } else cur += line
-  }
-  if (cur.trim()) out.push(cur.trim())
-  return out.filter(Boolean)
 }

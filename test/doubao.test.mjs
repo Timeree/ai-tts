@@ -17,6 +17,15 @@ test('splitText hard-splits text without punctuation', () => {
   assert.equal(chunks.join(''), text)
 })
 
+test('分段保留内部空白，不把一个 Unicode 字符切成两段', () => {
+  const text = '甲。 乙。\n 丙XYZ😀再见。'
+  const chunks = splitText(text, 4)
+  assert.equal(chunks.join(''), text)
+  assert.ok(chunks.every(chunk => chunk.isWellFormed() && [...chunk].length <= 4))
+  assert.deepEqual(splitText('你好😀再见。', 3), ['你好😀', '再见。'])
+  assert.throws(() => splitText(text, 0), /正整数/)
+})
+
 test('doubao voice table has unique verified ids', () => {
   const ids = VOICES.map(v => v.id)
   assert.equal(new Set(ids).size, ids.length)

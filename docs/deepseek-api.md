@@ -30,7 +30,7 @@ Body：
 
 `wss://api.deepseek.com/v1/tools/tts?voice_id=stella&format=pcm&filter_markdown=true`
 
-- `format`：默认 `pcm`，也可 `opus`（裸 Opus packets，非 Ogg）。
+- WebSocket `format`：默认 `pcm`，也可 `opus`（裸 Opus packets，非 Ogg）。CLI 合成 PCM 后根据 `--format opus` 封装标准 Ogg Opus。
 - 鉴权：Header `Authorization: Bearer <key>`，或子协议 `Sec-WebSocket-Protocol: tts, bearer.<key>`。
 - 客户端发送：
   - `{"event":"text","text":"..."}`（可分片）

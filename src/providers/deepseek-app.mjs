@@ -62,8 +62,12 @@ export class DeepSeekAppClient {
     })
     const text = await res.text()
     let json
+    if (!res.ok) {
+      const error = new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`)
+      error.status = res.status
+      throw error
+    }
     try { json = JSON.parse(text) } catch { throw new Error(`Invalid JSON (${res.status}): ${text.slice(0, 200)}`) }
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`)
     if (json.code !== 0) {
       const err = new Error(json.msg || `API error code ${json.code}`)
       err.code = json.code; err.body = json; throw err
@@ -208,6 +212,7 @@ export class DeepSeekAppClient {
   }
 
   async complete({ sessionId, prompt, modelType = 'default', timeout = 120000 } = {}) {
+    if (!sessionId || typeof prompt !== 'string' || !prompt.trim()) throw new Error('DeepSeek completion requires sessionId and non-empty prompt')
     const targetPath = `${DEFAULT_API}/chat/completion`
     const challenge = await this.powChallenge(targetPath)
     if (!challenge) throw new Error('No PoW challenge returned')
@@ -233,39 +238,59 @@ export class DeepSeekAppClient {
       signal: AbortSignal.timeout(timeout),
     })
     if (!res.ok) throw new Error(`Completion HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`)
+    if (!res.body) throw new Error('Completion response has no stream body')
     const result = { sessionId, requestMessageId: null, responseMessageId: null, text: '' }
     const reader = res.body.getReader()
     const dec = new TextDecoder()
     let buf = ''
-    let evName = ''
+    let evName = '', dataLines = [], hasData = false
+    const handleEvent = async () => {
+      if (!evName && !hasData) return false
+      const raw = dataLines.join('\n')
+      dataLines = []
+      hasData = false
+      let data
+      try { data = raw ? JSON.parse(raw) : '' } catch { data = raw }
+      if (evName === 'ready' && data && typeof data === 'object') {
+        result.requestMessageId = data.request_message_id ?? null
+        result.responseMessageId = data.response_message_id ?? null
+      } else if (evName === 'delta' && data && typeof data === 'object') {
+        if (typeof data.content === 'string') result.text += data.content
+        else if (typeof data.v === 'string' && /content/.test(data.p || '')) result.text += data.v
+      } else if (evName === 'finish' || evName === 'close') {
+        const code = data?.code
+        if (evName === 'finish' && code !== undefined && code !== null && ![0, '0', 'success'].includes(code)) {
+          throw new Error(`Completion failed: ${data.msg || `code ${data.code}`}`)
+        }
+        await reader.cancel().catch(() => {})
+        evName = ''
+        return true
+      } else if (evName === 'error') {
+        await reader.cancel().catch(() => {})
+        throw new Error(`Completion stream error: ${typeof data === 'string' ? data : data?.msg || JSON.stringify(data)}`)
+      }
+      evName = ''
+      return false
+    }
     while (true) {
       const { value, done } = await reader.read()
-      if (done) break
-      buf += dec.decode(value, { stream: true })
+      if (!done) buf += dec.decode(value, { stream: true })
+      else buf += dec.decode()
+      if (!result.requestMessageId && !result.responseMessageId && buf.charCodeAt(0) === 0xfeff) buf = buf.slice(1)
       let idx
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).replace(/\r$/, '')
-        buf = buf.slice(idx + 1)
-        if (line.startsWith('event:')) evName = line.slice(6).trim()
-        else if (line.startsWith('data:')) {
-          const raw = line.slice(5).trim()
-          let data; try { data = JSON.parse(raw) } catch { data = raw }
-          if (evName === 'ready' && data && typeof data === 'object') {
-            result.requestMessageId = data.request_message_id ?? null
-            result.responseMessageId = data.response_message_id ?? null
-          } else if (evName === 'delta' && data && typeof data === 'object') {
-            if (typeof data.content === 'string') result.text += data.content
-            else if (typeof data.v === 'string' && /content/.test(data.p || '')) result.text += data.v
-          } else if (evName === 'finish') {
-            try { await reader.cancel() } catch {}
-            return result
-          } else if (evName === 'close') {
-            try { await reader.cancel() } catch {}
-            return result
-          }
-        } else if (line === '') evName = ''
+      while ((idx = buf.indexOf('\n')) >= 0 || (done && buf.length)) {
+        const line = (idx < 0 ? buf : buf.slice(0, idx)).replace(/\r$/, '')
+        buf = idx < 0 ? '' : buf.slice(idx + 1)
+        if (!line) {
+          if (await handleEvent()) return result
+        } else if (line.startsWith('event:')) evName = line.slice(6).trim()
+        else if (line.startsWith('data:')) { dataLines.push(line.slice(5).replace(/^ /, '')); hasData = true }
+        if (idx < 0) break
       }
+      if (done) break
     }
+    if (dataLines.length && await handleEvent()) return result
+    if (!result.requestMessageId && !result.responseMessageId) throw new Error('Completion stream ended without message IDs')
     return result
   }
 

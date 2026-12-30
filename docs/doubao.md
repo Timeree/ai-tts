@@ -144,7 +144,7 @@ wss://ws-samantha.doubao.com/samantha/audio/tts
 
 ## 3. 音色混合（Doubao App「混合音色」）
 
-App 允许最多 3 个音色按百分比混合，流程：试听预生成混合音色 → 保存/创建混合音色 → 之后的 TTS 用返回的 `style_id` 作为 `speaker`。相关接口均需登录 Cookie（`/alice/*` 在游客态返回 `710012001 登录已过期`）。
+`aitts mix` 调用豆包原生接口，不叠加多条音轨。接收 2–3 个不同音色（目录名称或 `style_id`）。权重全部省略时均分；否则每个音色都要填正数（可用小数），如 `3:2` 换算为 `60%:40%`。受接口限制，整数百分比合计 100，每个音色至少占 1%。试听与创建使用同一套比例计算，均需登录 Cookie。
 
 ### 3.1 音色列表
 
@@ -174,7 +174,7 @@ App 允许最多 3 个音色按百分比混合，流程：试听预生成混合�
 
 - 字段名来自 App 序列化模型 `MixPreviewCreateRequest`（`pitch_f64`, `speech_rate_f64`, `bot_language`, `voice_list`）。
 - `voice_list` 项为 `MixPreviewVoiceItemRequest`：`voice_id`（目录中的 `id`，如温柔桃子为 `"104"`）、`style_id`（官方音色 `style_id`）、`percentage`（整数百分比，总和 100）。CLI 会根据内置音色表自动填 `voice_id`。
-- 返回试听音频（`--preview` 会尝试从响应中提取 url/base64 并保存）。
+- 响应的 `audio_url` 用于下载试听音频。`--preview -o preview.mp3` 不创建或切换 CLI 的默认音色。
 
 ### 3.3 创建混合音色
 
@@ -193,7 +193,7 @@ App 允许最多 3 个音色按百分比混合，流程：试听预生成混合�
 
 - `pitch`/`speech_rate` 为整数，等于 f64 值 × 10（`pitch_f64` 取 -3..3，`speech_rate_f64` 取 0.7..2.0）。
 - 返回 `SpeakerVoice`（含 `style_id`、`mix_voice_list`、`pitch_f64`、`speech_rate_f64`、`extra` 等）。
-- 之后 TTS 只需把 `tts.speaker` 设为返回的 `style_id`，并把 `SpeakerVoice.extra` 合入 `tts.extra`（App 行为；CLI 保存后在 `doubao.mix` 中记录）。
+- CLI 记录最新的混合音色、实际比例和 `SpeakerVoice.extra`，并设为默认豆包音色。后续 `aitts say -p doubao` 使用该 `style_id` 和附加参数；`--rate`、`--pitch` 可覆盖保存值。显式选择其他音色时不会套用混合参数。
 
 ### 3.4 保存 / 查询
 
@@ -206,10 +206,13 @@ App 允许最多 3 个音色按百分比混合，流程：试听预生成混合�
 在已登录的 `www.doubao.com` 获取 Cookie 请求头（至少包含 `sessionid`、`sid_guard`、`uid_tt`，可整串复制）：
 
 ```bash
-aitts login doubao 'sessionid=...; sid_guard=...; uid_tt=...'
-aitts mix zh_female_wenroutaozi_uranus_bigtts:60 zh_male_ahu_conversation_wvae_bigtts:40
-aitts say "你好" --voice <上一步输出的 style_id>
+aitts login doubao  # 从 stdin 读取 Cookie
+aitts mix 撩人御姐:3 魅力苏菲:2 --preview -o preview.mp3
+aitts mix 撩人御姐:3 魅力苏菲:2
+aitts say -p doubao "你好" -o mix.wav
 ```
+
+不要把 Cookie 写入仓库、脚本或 shell 命令历史；结束登录态时可用 `aitts config unset doubao.cookie` 清除本地配置。
 
 ## 4. CLI 对应
 
@@ -227,4 +230,4 @@ aitts mix zh_female_wenroutaozi_uranus_bigtts:60 zh_male_ahu_conversation_wvae_b
 aitts mix --preview zh_female_wenroutaozi_uranus_bigtts zh_male_ahu_conversation_wvae_bigtts
 ```
 
-`--format wav|pcm|opus`：输出 WAV（24kHz 单声道 s16le）、裸 PCM，或经 ffmpeg 转 opus/mp3/ogg。
+输出根据 `--format` 或文件后缀选择 `wav`、`pcm`、`mp3`、`ogg`、`opus`、`m4a`、`flac`、`aac`。默认 WAV 为 24 kHz 单声道；PCM/WAV 之外需要 ffmpeg。
