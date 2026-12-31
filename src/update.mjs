@@ -2,22 +2,30 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { replaceFile } from './util.mjs'
 
-export function updateRepo({ repo = fileURLToPath(new URL('../', import.meta.url)), remote, check = false, timeout = 120000, verbose = false } = {}) {
-  repo = path.resolve(repo)
-  if (!fs.existsSync(path.join(repo, '.git'))) throw new Error('当前安装不是 Git 源码检出，无法更新')
+const INSTALL_ROOT = fileURLToPath(new URL('../', import.meta.url))
+
+function runner(cwd, timeout) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
   for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[key]
-  const git = (...args) => {
+  return (cmd, ...args) => {
     try {
-      return execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env }).trim()
+      return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, env }).trim()
     } catch (e) {
-      if (e.code === 'ENOENT') throw new Error('更新需要安装 Git')
-      if (e.code === 'ETIMEDOUT') throw new Error(`git ${args[0]} 超时（${timeout} ms）`)
+      if (e.code === 'ENOENT') throw new Error(`更新需要安装 ${cmd}`)
+      if (e.code === 'ETIMEDOUT') throw new Error(`${cmd} ${args[0]} 超时（${timeout} ms）`)
       const reason = String(e.stderr || e.message).trim().replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[已隐藏]@')
-      throw new Error(`git ${args[0]} 失败: ${reason}`)
+      throw new Error(`${cmd} ${args[0]} 失败: ${reason}`)
     }
   }
+}
+
+export function updateRepo({ repo = INSTALL_ROOT, remote, check = false, timeout = 120000, verbose = false } = {}) {
+  repo = path.resolve(repo)
+  if (!fs.existsSync(path.join(repo, '.git'))) throw new Error('当前安装不是 Git 源码检出，无法更新')
+  const run = runner(repo, timeout)
+  const git = (...args) => run('git', ...args)
 
   const branch = git('branch', '--show-current')
   if (!branch) throw new Error('当前处于 detached HEAD，无法自动更新')
@@ -51,4 +59,43 @@ export function updateRepo({ repo = fileURLToPath(new URL('../', import.meta.url
   git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--', remoteHead)
   const after = git('rev-parse', 'HEAD')
   return { ...info, before, after, updated: after !== before, commits: git('log', '--oneline', `${before}..${after}`).split('\n').filter(Boolean) }
+}
+
+function npmPrefix(repo) {
+  const modules = path.dirname(repo)
+  if (path.basename(modules) !== 'node_modules') return null
+  const parent = path.dirname(modules)
+  if (process.platform === 'win32') return parent
+  return path.basename(parent) === 'lib' ? path.dirname(parent) : null
+}
+
+export function updateInstallation(options = {}) {
+  const { remote, check = false, timeout = 120000, verbose = false } = options
+  const repo = path.resolve(options.repo ?? INSTALL_ROOT)
+  if (fs.existsSync(path.join(repo, '.git'))) return { kind: 'git', ...updateRepo({ ...options, repo }) }
+
+  const prefix = npmPrefix(repo)
+  if (!prefix) throw new Error('未找到全局 npm 安装，请从原安装位置重新安装 aitts')
+  if (remote) throw new Error('全局 npm 安装使用 package.json 中的仓库，不接受远程名称')
+  const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'))
+  const source = pkg.repository?.url
+  if (typeof source !== 'string' || !/^git\+(?:https|file):\/\//.test(source)) throw new Error('package.json 中没有可用的 Git 仓库地址')
+
+  const run = runner(prefix, timeout)
+  const record = path.join(repo, '.aitts-revision')
+  const sha = /^[0-9a-f]{40}$/
+  const current = [pkg.gitHead, fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim() : null].find(v => sha.test(v)) ?? null
+  const remoteHead = run('git', 'ls-remote', '--exit-code', '--', source.slice(4), 'HEAD').split(/\s+/)[0]
+  if (!sha.test(remoteHead)) throw new Error('无法识别远程仓库的 HEAD')
+  const info = { kind: 'npm', repo, prefix, current, remoteHead, upToDate: current === null ? null : current === remoteHead }
+  if (check || info.upToDate) return { ...info, updated: false }
+
+  if (verbose) console.error(`→ npm install -g (${prefix}) ${remoteHead.slice(0, 7)}`)
+  const args = ['install', '--global', '--prefix', prefix, '--prefer-online', '--no-audit', '--no-fund', `${source}#${remoteHead}`]
+  if (process.platform === 'win32') {
+    const npm = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    run(process.execPath, npm, ...args)
+  } else run('npm', ...args)
+  replaceFile(record, temp => fs.writeFileSync(temp, `${remoteHead}\n`))
+  return { ...info, updated: true, after: remoteHead }
 }

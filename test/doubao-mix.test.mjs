@@ -81,7 +81,7 @@ test('混合和试听保留豆包登录要求', async () => {
 test('CLI 试听不保存，创建后用保存的混合音色与参数合成', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'aitts-mix-'))
   const configPath = join(dir, 'config.json')
-  const initial = { provider: 'deepseek-api', doubao: { cookie: 'sessionid=test', voice: taozi } }
+  const initial = { provider: 'doubao', doubao: { cookie: 'sessionid=test', voice: taozi } }
   writeFileSync(configPath, JSON.stringify(initial))
   const previousConfig = process.env.AITTS_CONFIG
   const previousVoice = process.env.AITTS_VOICE
@@ -147,14 +147,17 @@ test('CLI 试听不保存，创建后用保存的混合音色与参数合成', a
   assert.equal(config.doubao.voice, 'mix-test')
   assert.deepEqual(config.doubao.mix.voices.map(v => [v.id, v.percentage]), [[yujie, 60], [sophie, 40]])
 
-  const audioPath = join(dir, 'mix.wav')
-  await main(['say', '-p', 'doubao', '混音测试', '-o', audioPath])
-  assert.equal(readFileSync(audioPath).toString('ascii', 0, 4), 'RIFF')
+  const audioOutput = t.mock.method(process.stdout, 'write', (_data, callback) => { callback?.(); return true })
+  await main(['say', '-p', 'doubao', '混音测试', '-o', '-'])
+  const streamed = Buffer.concat(audioOutput.mock.calls.map(call => call.arguments[0]))
+  assert.equal(streamed.toString('ascii', 0, 4), 'RIFF')
+  assert.deepEqual(streamed.subarray(44), Buffer.alloc(2))
   assert.equal(sessions[0].tts.speaker, 'mix-test')
   assert.equal(sessions[0].tts.extra.mix_config, 'fixture')
   assert.deepEqual(sessions[0].tts.extra.post_process, { volume: 0.8, pitch: -0.5, speech_rate: 1.2 })
   assert.deepEqual(JSON.parse(sessions[0].extra.extra), sessions[0].tts.extra)
 
+  const audioPath = join(dir, 'mix.wav')
   await main(['say', '-p', 'doubao', '-v', 'mix-test', '--rate', '0.9', '--pitch', '0', '混音测试', '-o', audioPath])
   assert.deepEqual(sessions[1].tts.extra.post_process, { volume: 0.8, pitch: 0, speech_rate: 0.9 })
   await main(['say', '-p', 'doubao', '-v', taozi, '默认音测试', '-o', audioPath])

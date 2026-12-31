@@ -17,8 +17,8 @@ export function wavFromPcm(pcm, sampleRate = 24000, channels = 1, bits = 16) {
   return Buffer.concat([header, data])
 }
 
-const VALUE_OPTIONS = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'key', 'token', 'base-url', 'rate', 'pitch', 'language', 'cookie', 'name'])
-const FLAGS = new Set(['help', 'version', 'json', 'play', 'filter-markdown', 'no-filter-markdown', 'verbose', 'preview', 'check', 'offline', 'show-secrets'])
+const VALUE_OPTIONS = new Set(['provider', 'voice', 'out', 'file', 'session', 'message', 'format', 'model', 'split', 'timeout', 'token', 'base-url', 'rate', 'pitch', 'language', 'cookie', 'name'])
+const FLAGS = new Set(['help', 'version', 'json', 'play', 'verbose', 'preview', 'check', 'offline', 'choose-voice', 'show-secrets'])
 const SHORT_OPTIONS = new Map([['-p', 'provider'], ['-v', 'voice'], ['-o', 'out'], ['-f', 'file'], ['-s', 'session'], ['-m', 'message'], ['-h', 'help'], ['-V', 'version']])
 const NUMERIC_OPTIONS = new Set(['split', 'timeout', 'rate', 'pitch'])
 
@@ -38,8 +38,7 @@ export function parseArgs(argv) {
       opts[k] = value
     } else if (FLAGS.has(k)) {
       if (eq >= 0) throw new Error(`选项 ${flag} 不接受值`)
-      if (k === 'no-filter-markdown') opts['filter-markdown'] = false
-      else opts[k] = true
+      opts[k] = true
     } else throw new Error(`未知选项 ${flag}`)
   }
   return opts

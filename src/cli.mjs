@@ -1,10 +1,10 @@
 import fs from 'node:fs'
+import { createInterface } from 'node:readline/promises'
 import { CONFIG_PATH, readConfig, writeConfig, getPath, setPath, unsetPath, displayConfig } from './config.mjs'
 import { parseArgs, readTextInput, jsonPrint, numberOption } from './util.mjs'
-import { planAudio, writeAudio } from './audio-output.mjs'
-import { updateRepo } from './update.mjs'
+import { planAudio, streamPcm, writeAudio } from './audio-output.mjs'
+import { updateInstallation } from './update.mjs'
 import { DeepSeekAppClient, VOICES as APP_VOICES } from './providers/deepseek-app.mjs'
-import { DeepSeekApiClient, VOICES as API_VOICES } from './providers/deepseek-api.mjs'
 import { DoubaoClient, VOICES as DOUBAO_VOICES, DEFAULT_VOICE as DOUBAO_DEFAULT_VOICE } from './providers/doubao.mjs'
 
 const HELP = `aitts - AI app audio/TTS extraction CLI
@@ -14,19 +14,20 @@ Usage:
   aitts voice <voice-id> [provider]           Switch/save default voice
   aitts mix <voice[:weight]> ... [options]    Blend 2–3 Doubao voices (login required)
   aitts demo [provider] [voice] [options]     Get a voice sample
-  aitts say [options] [text|-]                Synthesize arbitrary text
+  aitts say [options] [text|-]                合成并输出音频
   aitts read [options] -s <session> [-m id]   Read an existing chat message (deepseek-app)
   aitts last -s <session> [options]           Read last message of a session
-  aitts login <provider> [token|-]            Save token/key/cookie (stdin if omitted)
+  aitts login <provider> [token|-]            Save token or cookie (stdin if omitted)
   aitts config <path|list|get|set|unset> ...  Manage config
   aitts doctor [--offline]                   Check config and connectivity
-  aitts update [remote] [--check]             Pull latest code from git
+  aitts update [remote] [--check]             更新 Git 源码或 npm 全局安装
   aitts providers                             List providers
 
 Options:
-  -p, --provider <name>      doubao (db) | deepseek-app (ds) | deepseek-api (ds-api)
-  -v, --voice <voice-id>     Voice/style id
-  -o, --out <path>           Output file, or - for stdout
+  -p, --provider <name>      doubao (db) | deepseek-app (ds)
+  -v, --voice <voice-id>     直接指定本次音色（style_id 或名称）
+      --choose-voice         交互搜索并选择本次音色
+  -o, --out <path>           保存文件，或用 - 输出到 stdout（管道默认）
   -f, --file <path>          Read text from file
   -s, --session <id>         Chat session id (deepseek-app)
   -m, --message <id>         Message id (deepseek-app)
@@ -40,8 +41,6 @@ Options:
       --preview              Preview mix before saving (doubao mix)
       --offline              Do not contact providers (voices, doctor)
       --model <type>         Chat model type for temporary session (default: default)
-      --filter-markdown      Keep/drop markdown (deepseek-api)
-      --no-filter-markdown
       --play                 Play result with ffplay/mpv
       --json                 Machine-readable output
       --verbose              Print request debug info
@@ -51,10 +50,10 @@ Options:
   -V, --version
 
 Env:
-  DOUBAO_COOKIE / AITTS_DOUBAO_COOKIE / AITTS_DS_TOKEN / AITTS_DS_API_KEY / DEEPSEEK_API_KEY / AITTS_PROVIDER / AITTS_VOICE
+  DOUBAO_COOKIE / AITTS_DOUBAO_COOKIE / AITTS_DS_TOKEN / DEEPSEEK_USER_TOKEN / AITTS_PROVIDER / AITTS_VOICE
 `
 
-const ALIASES = { ds: 'deepseek-app', 'deepseek-app': 'deepseek-app', deepseek: 'deepseek-app', api: 'deepseek-api', 'ds-api': 'deepseek-api', 'deepseek-api': 'deepseek-api', db: 'doubao', doubao: 'doubao', 'doubao-app': 'doubao' }
+const ALIASES = { ds: 'deepseek-app', 'deepseek-app': 'deepseek-app', deepseek: 'deepseek-app', db: 'doubao', doubao: 'doubao', 'doubao-app': 'doubao' }
 
 function providerAlias(v) {
   const key = String(v ?? '').toLowerCase()
@@ -79,17 +78,12 @@ function cfgProvider(cfg, provider) {
       baseUrl: d.baseUrl || 'https://www.doubao.com',
     }
   }
-  return provider === 'deepseek-app'
-    ? {
-        token: cfg.deepseekApp?.token || process.env.AITTS_DS_TOKEN || process.env.DEEPSEEK_USER_TOKEN,
-        voice: cfg.deepseekApp?.voice || process.env.AITTS_VOICE,
-        baseUrl: cfg.deepseekApp?.baseUrl || 'https://chat.deepseek.com',
-      }
-    : {
-        key: cfg.deepseekApi?.key || process.env.AITTS_DS_API_KEY || process.env.DEEPSEEK_API_KEY,
-        voice: cfg.deepseekApi?.voice || process.env.AITTS_VOICE,
-        baseUrl: cfg.deepseekApi?.baseUrl || 'https://api.deepseek.com',
-      }
+  const d = cfg.deepseekApp || {}
+  return {
+    token: d.token || process.env.AITTS_DS_TOKEN || process.env.DEEPSEEK_USER_TOKEN,
+    voice: d.voice || process.env.AITTS_VOICE,
+    baseUrl: d.baseUrl || 'https://chat.deepseek.com',
+  }
 }
 
 function makeClient(cfg, provider, opts) {
@@ -97,7 +91,7 @@ function makeClient(cfg, provider, opts) {
   const timeout = opts.timeout ?? 120000
   if (provider === 'doubao') return new DoubaoClient({ cookie: opts.cookie || c.cookie, baseUrl: opts['base-url'] || c.baseUrl, timeout, verbose: !!opts.verbose })
   if (provider === 'deepseek-app') return new DeepSeekAppClient({ token: c.token, baseUrl: opts['base-url'] || c.baseUrl, timeout, verbose: !!opts.verbose })
-  return new DeepSeekApiClient({ key: opts.key || c.key, baseUrl: opts['base-url'] || c.baseUrl, timeout, verbose: !!opts.verbose })
+  throw new Error(`Unknown provider: ${provider}`)
 }
 
 function resolveProvider(opts, cfg) {
@@ -105,8 +99,54 @@ function resolveProvider(opts, cfg) {
 }
 
 function resolveVoice(opts, cfg, provider) {
-  const def = provider === 'doubao' ? DOUBAO_DEFAULT_VOICE : provider === 'deepseek-app' ? 'mira' : 'stella'
-  return opts.voice || process.env.AITTS_VOICE || cfgProvider(cfg, provider).voice || def
+  const def = provider === 'doubao' ? DOUBAO_DEFAULT_VOICE : 'mira'
+  return voiceId(provider, opts.voice || process.env.AITTS_VOICE || cfgProvider(cfg, provider).voice || def)
+}
+
+function voiceId(provider, voice) {
+  const id = String(voice).trim()
+  const key = id.toLowerCase()
+  const catalog = provider === 'doubao' ? DOUBAO_VOICES : APP_VOICES
+  const exact = catalog.find(v => v.id.toLowerCase() === key)
+  if (exact) return exact.id
+  const matches = catalog.filter(v => v.name.toLowerCase() === key || v.name.toLowerCase().split(' / ').includes(key))
+  if (matches.length === 1) return matches[0].id
+  if (matches.length || !/^[\w.-]+$/.test(id)) throw new Error(`无法唯一识别音色「${id}」，请用 aitts voices 查询 ID`)
+  return id
+}
+
+function audioOutputOptions(opts) {
+  if (opts.out !== undefined || opts.json || opts.play || process.stdout.isTTY) return opts
+  return { ...opts, out: '-' }
+}
+
+async function selectVoice(provider, opts, fallback) {
+  const interactive = process.stdin.isTTY && process.stderr.isTTY
+  if (opts.voice && opts['choose-voice']) throw new Error('--voice 和 --choose-voice 不能同时使用')
+  if (!opts['choose-voice'] && !(interactive && !opts.voice && !opts.json)) return fallback
+  if (!interactive) throw new Error('交互式选音色需要终端；请指定 --voice <名称或 style_id>')
+
+  const catalog = provider === 'doubao' ? DOUBAO_VOICES : APP_VOICES
+  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true })
+  try {
+    while (true) {
+      const query = (await rl.question(`搜索音色名称或 style_id（回车使用 ${fallback}）：`)).trim().toLowerCase()
+      if (!query) return fallback
+      const matches = catalog.filter(v => `${v.id} ${v.name} ${v.desc || v.description || ''}`.toLowerCase().includes(query))
+      if (!matches.length) { process.stderr.write('没有匹配音色，请重试。\n'); continue }
+      const shown = matches.slice(0, 20)
+      process.stderr.write(shown.map((v, i) => `${i + 1}. ${v.name}  ${v.id}`).join('\n') + '\n')
+      if (matches.length > shown.length) process.stderr.write(`共 ${matches.length} 个匹配，仅显示前 ${shown.length} 个。\n`)
+      const answer = (await rl.question('输入序号/style_id，或回车重新搜索：')).trim()
+      if (!answer) continue
+      if (/^[1-9]\d*$/.test(answer) && Number(answer) <= shown.length) return shown[Number(answer) - 1].id
+      const exact = matches.find(v => v.id.toLowerCase() === answer.toLowerCase())
+      if (exact) return exact.id
+      process.stderr.write('未找到该编号或 style_id。\n')
+    }
+  } finally {
+    rl.close()
+  }
 }
 
 function doubaoSynthOptions(opts, cfg, speaker) {
@@ -123,12 +163,6 @@ function doubaoSynthOptions(opts, cfg, speaker) {
     maxChars: opts.split ?? 400,
     voiceExtra: mix?.extra,
   }
-}
-
-async function maybeSetVoice(client, provider, opts, cfg) {
-  const wanted = opts.voice || cfgProvider(cfg, provider).voice
-  if (!wanted) return
-  if (provider === 'deepseek-app') await client.setVoice(wanted)
 }
 
 function outputAudio(bytes, plan, opts, info) {
@@ -149,7 +183,6 @@ async function downloadAudio(url, timeout) {
 function cmdProviders() {
   console.log('doubao         Doubao App/web TTS (no login needed, voice mixing: db)')
   console.log('deepseek-app   DeepSeek App (web/APK protocol, free account voices: mira/echo/stella/tide)')
-  console.log('deepseek-api   DeepSeek Open Platform /v1/tools/tts (paid API key: stella/tide)')
 }
 
 async function cmdVoices(opts, cfg) {
@@ -165,15 +198,13 @@ async function cmdVoices(opts, cfg) {
     }
     if (!data) data = { voices: DOUBAO_VOICES, defaultVoiceId: DOUBAO_DEFAULT_VOICE, currentVoiceId: c.voice || null, offline: true }
     if (opts.language && opts.language !== 'all') data.voices = data.voices.filter(v => v.languages.includes(opts.language))
-  } else if (provider === 'deepseek-app') {
+  } else {
     const c = cfgProvider(cfg, provider)
     if (c.token && !opts.offline) {
       try { data = await makeClient(cfg, provider, opts).voices() }
       catch (e) { if (opts.verbose) console.error(`online voices failed: ${e.message}`) }
     }
     if (!data) data = { voices: APP_VOICES.map(v => ({ ...v })), defaultVoiceId: 'mira', currentVoiceId: null, offline: true }
-  } else {
-    data = { voices: API_VOICES.map(v => ({ ...v })), defaultVoiceId: 'stella', currentVoiceId: cfg.deepseekApi?.voice || null }
   }
   const kw = String(opts.keyword || '').trim().toLowerCase()
   const voices = kw
@@ -191,16 +222,14 @@ async function cmdVoices(opts, cfg) {
 }
 
 async function cmdVoice(opts, cfg) {
-  const id = opts._[1]
-  if (!id) throw new Error('Usage: aitts voice <voice-id> [provider]')
+  if (!opts._[1]) throw new Error('Usage: aitts voice <voice-id> [provider]')
   const p = opts._[2] && !opts.provider ? providerName(opts._[2]) : resolveProvider(opts, cfg)
+  const id = voiceId(p, opts._[1])
   if (p === 'doubao') {
     setPath(cfg, 'doubao.voice', id)
   } else if (p === 'deepseek-app') {
     await makeClient(cfg, p, opts).setVoice(id)
     setPath(cfg, 'deepseekApp.voice', id)
-  } else {
-    setPath(cfg, 'deepseekApi.voice', id)
   }
   writeConfig(cfg)
   console.log(`voice set: ${p} -> ${id}`)
@@ -228,7 +257,7 @@ async function cmdMix(opts, cfg) {
     language: opts.language || c.language,
   }
   if (opts.preview) {
-    const plan = planAudio(opts, { source: 'mp3', stem: `aitts-mix-preview-${Date.now()}` })
+    const plan = planAudio(audioOutputOptions(opts), { source: 'mp3', stem: `aitts-mix-preview-${Date.now()}` })
     const data = await client.previewMix(options)
     const url = data?.audio_url || data?.audioUrl || data?.preview?.preview_audio || data?.preview_audio || data?.url
     const audio = await downloadAudio(url, client.timeout)
@@ -254,14 +283,14 @@ async function cmdMix(opts, cfg) {
 
 async function cmdDemo(opts, cfg, voiceArg) {
   const provider = resolveProvider(opts, cfg)
-  const id = opts.voice || voiceArg || (provider === 'doubao' ? resolveVoice(opts, cfg, provider) : 'mira')
+  const id = voiceArg && !opts.voice ? voiceId(provider, voiceArg) : resolveVoice(opts, cfg, provider)
   if (provider === 'doubao') {
-    const plan = planAudio(opts, { voice: id })
+    const plan = planAudio(audioOutputOptions(opts), { voice: id })
     const client = makeClient(cfg, provider, opts)
     const res = await client.synth('你好，这是豆包音色试听。', doubaoSynthOptions(opts, cfg, id))
     return outputAudio(res.raw, plan, opts, { provider, voice: id, meta: res.meta })
   }
-  const plan = planAudio(opts, { source: 'mp3', stem: `aitts-demo-${id.replace(/[^a-z0-9_.-]+/gi, '_')}` })
+  const plan = planAudio(audioOutputOptions(opts), { source: 'mp3', stem: `aitts-demo-${id.replace(/[^a-z0-9_.-]+/gi, '_')}` })
   let url = null
   try {
     if (provider === 'deepseek-app' && cfgProvider(cfg, provider).token) {
@@ -279,29 +308,28 @@ async function cmdSay(opts, cfg) {
   const provider = resolveProvider(opts, cfg)
   const text = readTextInput(opts, opts._.slice(1))
   if (!text || !text.trim()) throw new Error('No text provided (pass text, -f file, or pipe stdin)')
-  const voice = resolveVoice(opts, cfg, provider)
-  const plan = planAudio(opts, { voice })
+  const voice = await selectVoice(provider, opts, resolveVoice(opts, cfg, provider))
+  const plan = planAudio(audioOutputOptions(opts), { voice })
   const client = makeClient(cfg, provider, opts)
   let result
   if (provider === 'doubao') {
-    result = await client.synth(text, doubaoSynthOptions(opts, cfg, voice))
-  } else if (provider === 'deepseek-app') {
-    await maybeSetVoice(client, provider, opts, cfg)
-    result = await client.say(text, { modelType: opts.model || 'default', format: 'pcm', timeout: opts.timeout })
+    const onPcm = streamPcm(plan)
+    result = await client.synth(text, { ...doubaoSynthOptions(opts, cfg, voice), onPcm })
+    if (onPcm) return
   } else {
-    result = await client.synthesize({ text, voice, format: 'pcm', filterMarkdown: opts['filter-markdown'] !== false, timeout: opts.timeout })
+    result = await client.say(text, { voice, modelType: opts.model || 'default', format: 'pcm', timeout: opts.timeout })
   }
   return outputAudio(result.raw, plan, opts, { provider, voice, meta: result.meta })
 }
 
 async function cmdRead(opts, cfg) {
   const provider = resolveProvider(opts, cfg)
-  if (provider !== 'deepseek-app') throw new Error('read/last only applies to deepseek-app; use say for deepseek-api')
+  if (provider !== 'deepseek-app') throw new Error('read/last only applies to deepseek-app')
   if (!opts.session) throw new Error('Missing --session <chat_session_id>')
   const client = makeClient(cfg, provider, opts)
   const voice = resolveVoice(opts, cfg, provider)
-  const plan = planAudio(opts, { voice })
-  await maybeSetVoice(client, provider, opts, cfg)
+  const plan = planAudio(audioOutputOptions(opts), { voice })
+  if (opts.voice || cfgProvider(cfg, provider).voice) await client.setVoice(voice)
   let messageId = opts.message
   if (!messageId) {
     const m = await client.lastMessage(opts.session)
@@ -317,7 +345,7 @@ async function cmdLogin(opts, cfg) {
   let token = opts.token || opts._[2]
   if (!token || token === '-') token = fs.readFileSync(0, 'utf8')
   token = token.trim()
-  if (!token) throw new Error('Missing token/key (pass as argument or stdin)')
+  if (!token) throw new Error('Missing token or cookie (pass as argument or stdin)')
   if (provider === 'doubao') {
     setPath(cfg, 'doubao.cookie', token)
     writeConfig(cfg)
@@ -326,7 +354,7 @@ async function cmdLogin(opts, cfg) {
       const r = await c.voices()
       console.log(`logged in: doubao cookie saved, voices=${r.voices.length}`)
     } catch (e) { console.error(`cookie saved, verification failed: ${e.message}`) }
-  } else if (provider === 'deepseek-app') {
+  } else {
     token = token.replace(/^Bearer\s+/i, '')
     setPath(cfg, 'deepseekApp.token', token)
     writeConfig(cfg)
@@ -335,10 +363,6 @@ async function cmdLogin(opts, cfg) {
       const r = await c.voices()
       console.log(`logged in: deepseek-app token saved, voices=${r.voices.length}`)
     } catch (e) { console.error(`token saved, verification failed: ${e.message}`) }
-  } else {
-    setPath(cfg, 'deepseekApi.key', token)
-    writeConfig(cfg)
-    console.log('saved: deepseek-api key')
   }
 }
 
@@ -370,8 +394,15 @@ function cmdConfig(opts, cfg) {
 
 function cmdUpdate(opts) {
   if (opts._.length > 2) throw new Error('用法：aitts update [remote] [--check]')
-  const out = updateRepo({ remote: opts._[1], check: opts.check, timeout: opts.timeout, verbose: opts.verbose })
+  const out = updateInstallation({ remote: opts._[1], check: opts.check, timeout: opts.timeout, verbose: opts.verbose })
   if (opts.json) return jsonPrint(out)
+  if (out.kind === 'npm') {
+    const head = out.remoteHead.slice(0, 7)
+    if (out.updated) return console.log(`已更新全局安装至 ${head}`)
+    if (out.upToDate) return console.log(`已是最新：${head}`)
+    if (out.current) return console.log(`可更新至 ${head}（当前 ${out.current.slice(0, 7)}）`)
+    return console.log(`远程版本：${head}；当前安装无提交记录，运行 aitts update 同步`)
+  }
   const branch = `${out.remote}/${out.remoteBranch}`
   if (out.updated) console.log(`已更新至 ${branch} ${out.after.slice(0, 7)}（${out.commits.length} 个提交）`)
   else if (out.state === 'diverged') console.log(`已分叉：本地领先 ${out.ahead} 个提交，落后 ${out.behind} 个提交`)
@@ -387,11 +418,9 @@ function publicOrigin(value) {
 async function cmdDoctor(opts, cfg) {
   const out = { config: CONFIG_PATH, providers: {} }
   const app = cfgProvider(cfg, 'deepseek-app')
-  const api = cfgProvider(cfg, 'deepseek-api')
   const db = cfgProvider(cfg, 'doubao')
   out.providers['doubao'] = { login: !!db.cookie, voice: db.voice || DOUBAO_DEFAULT_VOICE, endpoint: publicOrigin(db.baseUrl) }
   out.providers['deepseek-app'] = { token: !!app.token, voice: app.voice || null, endpoint: publicOrigin(app.baseUrl) }
-  out.providers['deepseek-api'] = { key: !!api.key, voice: api.voice || null, endpoint: publicOrigin(api.baseUrl) }
   if (opts.offline) out.offline = true
   else {
     const probe = async (target, key, run) => {

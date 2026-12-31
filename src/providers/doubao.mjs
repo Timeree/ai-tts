@@ -263,7 +263,7 @@ export class DoubaoClient {
     return json ? (json.data !== undefined ? json.data : json) : text
   }
 
-  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout, maxChars = 400, voiceExtra } = {}) {
+  async synth(text, { speaker = DEFAULT_VOICE, speechRate = 1, pitch = 0, language = 'zh', format = 'wav', timeout, maxChars = 400, voiceExtra, onPcm } = {}) {
     if (!text || !text.trim()) throw new Error('No text to synthesize')
     const ms = timeout || this.timeout
     const chunks = splitText(text, Number(maxChars))
@@ -291,6 +291,7 @@ export class DoubaoClient {
     const ws = await openSocket(url, ms)
     const reader = makeReader(ws, ms)
     const pcmParts = []
+    let sampleBytes = 0
     let taskId = ''
     try {
       ws.send(encodeRequest({ event: 'StartTask' }))
@@ -310,25 +311,28 @@ export class DoubaoClient {
       ws.send(encodeRequest({ event: 'EndTTS', taskId }))
       while (true) {
         const f = await reader.next(ms)
-        if (f.event === 'TTSResponse' && f.data && f.data.length) pcmParts.push(f.data)
+        if (f.event === 'TaskFailed' || f.event === 'SessionFailed' || (f.statusCode !== undefined && f.statusCode !== 0 && f.statusCode !== 20000000)) {
+          throw new Error(`Doubao TTS failed: ${f.statusText || f.payload || f.statusCode}`)
+        }
+        if (f.event === 'TTSResponse' && f.data.length) {
+          sampleBytes += f.data.length
+          if (onPcm) await onPcm(f.data)
+          else pcmParts.push(f.data)
+        }
         if (f.event === 'TTSEnded') {
           let info = {}
           try { info = JSON.parse(f.payload || '{}') } catch {}
           if (info.no_content) throw new Error('Doubao TTS returned no content')
           break
         }
-        if (f.event === 'TaskFailed' || f.event === 'SessionFailed') {
-          throw new Error(`Doubao TTS failed: ${f.statusText || f.payload || f.statusCode}`)
-        }
-        if (f.statusCode !== undefined && f.statusCode !== 0 && f.statusCode !== 20000000) {
-          throw new Error(`Doubao TTS error ${f.statusCode}: ${f.statusText || f.payload}`)
-        }
       }
     } finally {
       try { ws.close() } catch {}
     }
-    const pcm = Buffer.concat(pcmParts)
-    if (!pcm.length) throw new Error('Doubao TTS returned empty audio')
+    if (!sampleBytes) throw new Error('Doubao TTS returned empty audio')
+    if (sampleBytes % 2) throw new Error('Doubao TTS returned incomplete PCM audio')
+    if (onPcm) return
+    const pcm = Buffer.concat(pcmParts, sampleBytes)
     return format === 'pcm'
       ? { bytes: pcm, raw: pcm, format: 'pcm', sourceFormat: 'pcm', meta: { speaker, speechRate, pitch, language, chunks: chunks.length, taskId } }
       : { bytes: wavFromPcm(pcm, 24000, 1, 16), raw: pcm, format: 'wav', sourceFormat: 'pcm', meta: { speaker, speechRate, pitch, language, chunks: chunks.length, taskId } }

@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { updateRepo } from '../src/update.mjs'
+import { pathToFileURL } from 'node:url'
+import { updateInstallation, updateRepo } from '../src/update.mjs'
 
 test('更新跟踪上游，只快进，不覆盖本地内容', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aitts-update-'))
@@ -59,4 +60,34 @@ test('更新跟踪上游，只快进，不覆盖本地内容', t => {
   const installed = path.join(repo, 'installed')
   fs.mkdirSync(installed)
   assert.throws(() => updateRepo({ repo: installed }), /不是 Git 源码检出/)
+})
+
+test('npm 全局 Git 安装可在原 prefix 按提交更新，即使版本号不变', { skip: process.platform === 'win32' }, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aitts-npm-update-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const repo = path.join(dir, 'origin')
+  const prefix = path.join(dir, 'prefix')
+  const npmRepo = path.join(prefix, 'lib', 'node_modules', 'aitts-update-fixture')
+  const source = `git+${pathToFileURL(repo)}`
+  const cmd = (cwd, tool, ...args) => execFileSync(tool, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim()
+  const git = (cwd, ...args) => cmd(cwd, 'git', '-c', 'user.name=AITTS', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', ...args)
+  const commit = text => {
+    fs.writeFileSync(path.join(repo, 'text.txt'), text)
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', text)
+    return git(repo, 'rev-parse', 'HEAD')
+  }
+  git(dir, 'init', '-b', 'master', repo)
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'aitts-update-fixture', version: '1.0.0', repository: { url: source } }))
+  commit('v1')
+  cmd(dir, 'npm', 'install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', source)
+  const target = commit('v2')
+
+  const check = updateInstallation({ repo: npmRepo, check: true })
+  assert.deepEqual([check.prefix, check.current, check.remoteHead], [prefix, null, target])
+  assert.equal(fs.readFileSync(path.join(npmRepo, 'text.txt'), 'utf8'), 'v1')
+  assert.equal(updateInstallation({ repo: npmRepo }).updated, true)
+  assert.equal(fs.readFileSync(path.join(npmRepo, 'text.txt'), 'utf8'), 'v2')
+  assert.equal(updateInstallation({ repo: npmRepo, check: true }).upToDate, true)
+  assert.equal(updateInstallation({ repo: npmRepo }).updated, false)
 })

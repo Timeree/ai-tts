@@ -38,6 +38,26 @@ export function planAudio(opts, { voice, source = 'pcm', stem } = {}) {
   return { out, format, source, play: opts.play }
 }
 
+export function streamPcm({ out, format }, output = process.stdout) {
+  if (out !== '-' || !['wav', 'pcm'].includes(format)) return
+  const stat = fs.fstatSync(output.fd)
+  if (!stat.isFIFO() && !stat.isSocket()) return
+
+  let first = true
+  const write = bytes => new Promise((resolve, reject) => output.write(bytes, error => error ? reject(error) : resolve()))
+  return async bytes => {
+    if (first && format === 'wav') {
+      const header = wavFromPcm(Buffer.alloc(0))
+      // WAV 管道无法回填长度，由播放器读到流结束。
+      header.writeUInt32LE(0xffffffff, 4)
+      header.writeUInt32LE(0xffffffff, 40)
+      await write(header)
+    }
+    first = false
+    await write(bytes)
+  }
+}
+
 function playFile(file) {
   for (const [cmd, args] of [['ffplay', ['-loglevel', 'error', '-nodisp', '-autoexit']], ['mpv', ['--no-video', '--really-quiet', '--']]]) {
     const r = spawnSync(cmd, [...args, path.resolve(file)], { stdio: ['inherit', 'ignore', 'inherit'] })
