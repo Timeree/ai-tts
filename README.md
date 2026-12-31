@@ -7,7 +7,7 @@
 需要 Node.js ≥ 22。可选安装 ffmpeg，用于非 WAV/PCM 格式转换。
 
 ```bash
-npm install -g https://github.com/Timeree/ai-tts.git
+npm install -g https://codeload.github.com/Timeree/ai-tts/tar.gz/refs/heads/master
 ```
 
 更新用 `aitts update`，仅检查用 `aitts update --check`。旧版全局安装若提示不是 Git 源码检出，先重跑上面的安装命令一次。

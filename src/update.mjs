@@ -69,7 +69,24 @@ function npmPrefix(repo) {
   return path.basename(parent) === 'lib' ? path.dirname(parent) : null
 }
 
-export function updateInstallation(options = {}) {
+async function npmTarget(source, run, timeout) {
+  const url = new URL(source.slice(4))
+  const github = url.origin === 'https://github.com' && url.pathname.match(/^\/([\w.-]+)\/([\w.-]+?)\.git$/)
+  if (github) {
+    const [, owner, name] = github
+    const archive = `https://codeload.github.com/${owner}/${name}`
+    const res = await fetch(`${archive}/legacy.tar.gz/HEAD`, {
+      method: 'HEAD', signal: AbortSignal.timeout(timeout),
+    })
+    if (!res.ok) throw new Error(`GitHub 更新检查失败：HTTP ${res.status}`)
+    const sha = res.headers.get('content-disposition')?.match(/-([0-9a-f]{7,40})\.tar\.gz\b/)?.[1]
+    return { sha, spec: `${archive}/tar.gz/${sha}` }
+  }
+  const sha = run('git', 'ls-remote', '--exit-code', '--', source.slice(4), 'HEAD').split(/\s+/)[0]
+  return { sha, spec: `${source}#${sha}` }
+}
+
+export async function updateInstallation(options = {}) {
   const { remote, check = false, timeout = 120000, verbose = false } = options
   const repo = path.resolve(options.repo ?? INSTALL_ROOT)
   if (fs.existsSync(path.join(repo, '.git'))) return { kind: 'git', ...updateRepo({ ...options, repo }) }
@@ -83,15 +100,16 @@ export function updateInstallation(options = {}) {
 
   const run = runner(prefix, timeout)
   const record = path.join(repo, '.aitts-revision')
-  const sha = /^[0-9a-f]{40}$/
+  const sha = /^[0-9a-f]{7,40}$/
   const current = [pkg.gitHead, fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim() : null].find(v => sha.test(v)) ?? null
-  const remoteHead = run('git', 'ls-remote', '--exit-code', '--', source.slice(4), 'HEAD').split(/\s+/)[0]
+  const { sha: remoteHead, spec } = await npmTarget(source, run, timeout)
   if (!sha.test(remoteHead)) throw new Error('无法识别远程仓库的 HEAD')
-  const info = { kind: 'npm', repo, prefix, current, remoteHead, upToDate: current === null ? null : current === remoteHead }
+  const upToDate = current === null ? null : current.startsWith(remoteHead) || remoteHead.startsWith(current)
+  const info = { kind: 'npm', repo, prefix, current, remoteHead, upToDate }
   if (check || info.upToDate) return { ...info, updated: false }
 
   if (verbose) console.error(`→ npm install -g (${prefix}) ${remoteHead.slice(0, 7)}`)
-  const args = ['install', '--global', '--prefix', prefix, '--prefer-online', '--no-audit', '--no-fund', `${source}#${remoteHead}`]
+  const args = ['install', '--global', '--prefix', prefix, '--prefer-online', '--no-audit', '--no-fund', spec]
   if (process.platform === 'win32') {
     const npm = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
     run(process.execPath, npm, ...args)

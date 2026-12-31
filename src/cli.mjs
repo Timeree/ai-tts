@@ -392,9 +392,9 @@ function cmdConfig(opts, cfg) {
   throw new Error('Usage: aitts config <path|list|get|set|unset> ...')
 }
 
-function cmdUpdate(opts) {
+async function cmdUpdate(opts) {
   if (opts._.length > 2) throw new Error('用法：aitts update [remote] [--check]')
-  const out = updateInstallation({ remote: opts._[1], check: opts.check, timeout: opts.timeout, verbose: opts.verbose })
+  const out = await updateInstallation({ remote: opts._[1], check: opts.check, timeout: opts.timeout, verbose: opts.verbose })
   if (opts.json) return jsonPrint(out)
   if (out.kind === 'npm') {
     const head = out.remoteHead.slice(0, 7)

@@ -62,7 +62,7 @@ test('更新跟踪上游，只快进，不覆盖本地内容', t => {
   assert.throws(() => updateRepo({ repo: installed }), /不是 Git 源码检出/)
 })
 
-test('npm 全局 Git 安装可在原 prefix 按提交更新，即使版本号不变', { skip: process.platform === 'win32' }, t => {
+test('npm 全局 Git 安装可在原 prefix 按提交更新，即使版本号不变', { skip: process.platform === 'win32' }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aitts-npm-update-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const repo = path.join(dir, 'origin')
@@ -83,11 +83,11 @@ test('npm 全局 Git 安装可在原 prefix 按提交更新，即使版本号不
   cmd(dir, 'npm', 'install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', source)
   const target = commit('v2')
 
-  const check = updateInstallation({ repo: npmRepo, check: true })
+  const check = await updateInstallation({ repo: npmRepo, check: true })
   assert.deepEqual([check.prefix, check.current, check.remoteHead], [prefix, null, target])
   assert.equal(fs.readFileSync(path.join(npmRepo, 'text.txt'), 'utf8'), 'v1')
-  assert.equal(updateInstallation({ repo: npmRepo }).updated, true)
+  assert.equal((await updateInstallation({ repo: npmRepo })).updated, true)
   assert.equal(fs.readFileSync(path.join(npmRepo, 'text.txt'), 'utf8'), 'v2')
-  assert.equal(updateInstallation({ repo: npmRepo, check: true }).upToDate, true)
-  assert.equal(updateInstallation({ repo: npmRepo }).updated, false)
+  assert.equal((await updateInstallation({ repo: npmRepo, check: true })).upToDate, true)
+  assert.equal((await updateInstallation({ repo: npmRepo })).updated, false)
 })
